@@ -75,10 +75,14 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// accessLogMiddleware 输出访问日志。
-func accessLogMiddleware(log *slog.Logger) func(http.Handler) http.Handler {
+// accessLogMiddleware 输出访问日志（可在配置中关闭）。
+func accessLogMiddleware(log *slog.Logger, enabled bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !enabled {
+				next.ServeHTTP(w, r)
+				return
+			}
 			start := time.Now()
 			sw := &statusWriter{ResponseWriter: w}
 			next.ServeHTTP(sw, r)

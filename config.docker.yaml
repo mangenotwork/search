@@ -1,0 +1,47 @@
+# 容器内使用的配置：数据目录指向挂载卷
+server:
+  addr: "0.0.0.0:18888"
+  read_timeout: 30s
+  write_timeout: 30s
+  query_timeout: 5s
+  max_body_bytes: 33554432
+  pprof:
+    enabled: false
+    addr: "127.0.0.1:6060"
+  token: ""
+
+data:
+  path: "/data"
+  sync: interval
+  memtable_bytes: 100663296
+  segment_docs: 25000
+  merge_factor: 8
+  merge_max_docs: 50000
+  docstore_cache_bytes: 67108864
+
+search:
+  concurrency: 16
+  candidate_pool: 2000
+
+suggest:
+  enabled: true
+  refresh_interval: 5s
+  max_size: 50
+  default_size: 10
+  max_visit_nodes: 200000
+  memory_bytes: 402653184
+  empty_query_top: true
+  pinyin: true
+  pinyin_polyphonic: false
+  pinyin_max_variants: 4
+  pinyin_key_max_bytes: 64
+
+log:
+  level: info
+  slow_query_ms: 50
+  access_log: true
+
+analyzer:
+  dict: ""
+  stopwords: ""
+  filter_pos: ["w", "u", "uj", "y", "a", "e", "d"]

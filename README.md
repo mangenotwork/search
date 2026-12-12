@@ -1,47 +1,210 @@
-# search
-开源倒排搜索服务
+# searchd — 轻量级倒排搜索服务
 
+单机、单二进制、零外部依赖的全文搜索服务。面向 **100 万以内**数据：输入 `key` + 动态字段（title/author/content/tags…），
+返回关键词命中的 `key`、相关性得分、命中位置与服务端高亮，并支持**词项前缀 / 拼音 / 首字母联想**。
 
-# 文档
+比 Elasticsearch 轻一个数量级：不需要 JVM、不需要集群、一条命令起服务。
 
-- 需求（已冻结）：[REQUIREMENTS.md](REQUIREMENTS.md)
-- 设计：[DESIGN.md](DESIGN.md)
-- 执行任务：[TASKS.md](TASKS.md)
-- 旧版开发记录：[TODO_List.md](TODO_List.md)
+> 设计文档：[REQUIREMENTS.md](REQUIREMENTS.md) ｜ [DESIGN.md](DESIGN.md) ｜ 任务与进度：[TASKS.md](TASKS.md) ｜ 压测：[bench/RESULTS.md](bench/RESULTS.md)
 
-> v1.0 目标：单机 **100 万文档 / 500MB 原文 / 毫秒级** 的轻量级倒排搜索服务（HTTP，非库），
-> 支持动态字段、**多值字段**、字段加权 BM25 + 业务分排序、命中位置、服务端高亮、**词项/拼音/首字母联想补全**；
-> 倒排结构对齐 Lucene（段局部 docId、块打包 postings、skip/impacts、norms、WAND）。
-> 下面「目录结构」为 v0.1.x 历史规划（tcp/grpc/manage 已移出 v1 范围）。
+## 1. 5 分钟上手
 
+```bash
+# 1) 构建（Go 1.22+）
+go build -o searchd ./cmd/searchd
 
-# 目录结构
-- core 倒排，索引存储，搜索
-- api 提供接口，封装的实现
-- http_service 提供http接口
-- http_manage 提供http 管理界面接口
-- tcp_service 提供tcp接口
-- grpc_service 提供grpc接口
-- utils 公共方法
+# 2) 启动（默认 0.0.0.0:18888，数据目录 ./data）
+./searchd -config config.yaml
 
+# 3) 建索引
+curl -X PUT http://127.0.0.1:18888/v1/indices/news -d '{
+  "dynamic": true,
+  "default_fields": ["title","author","content"],
+  "fields": {
+    "title":   {"indexed":true,"stored":true,"weight":3.0,"analyzer":"zh"},
+    "author":  {"indexed":true,"stored":true,"weight":1.5,"analyzer":"keyword"},
+    "content": {"indexed":true,"stored":true,"weight":1.0,"analyzer":"zh"},
+    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true}
+  }
+}'
 
-# 概念
+# 4) 写文档（字段值可为字符串或字符串数组）
+curl -X PUT http://127.0.0.1:18888/v1/indices/news/docs/10086 -d '{
+  "url": "https://example.com/a/10086",
+  "order_int": 0.8,
+  "timestamp": 1765400000,
+  "fields": {
+    "title": "福彩开奖结果",
+    "author": "老王",
+    "content": "本期福彩双色球开奖，福彩号码公布。",
+    "tags": ["福彩", "双色球"]
+  }
+}'
 
-term : 索引词
-lexicon :  索引词组，是一个树，前最树
-inverted file : 存储倒排列表的数据文件
-postingList : 倒排列表
+# 5) 搜索（带字段、高亮、命中位置）
+curl -G 'http://127.0.0.1:18888/v1/indices/news/search' \
+  --data-urlencode 'q=福彩' --data-urlencode 'highlight=true' --data-urlencode 'with_fields=true'
 
-# 排序
+# 6) 联想：词项前缀 / 拼音 / 首字母
+curl -G 'http://127.0.0.1:18888/v1/indices/news/suggest' --data-urlencode 'q=福'
+curl -G 'http://127.0.0.1:18888/v1/indices/news/suggest' --data-urlencode 'q=fucai'
+```
 
-排序规则 ： 时序，排序值，词频
-综合排序 ： 时序 > 词频
-自定义排序: 排序值 > 时序
+完整脚本：[examples/quickstart.sh](examples/quickstart.sh)。
 
+## 2. 核心概念
 
-# 分词
-- https://github.com/go-ego/gse/blob/master/README_zh.md  (选定)
-- https://github.com/huichen/sego （备选）
-- https://github.com/wangbin/jiebago （备选，需要g++）
-- 词性对照表： http://t.zoukankan.com/i80386-p-3403644.html
+| 概念 | 说明 |
+|---|---|
+| Index | 一个独立索引（旧版叫 theme） |
+| Key | 文档业务主键，唯一；重复写 = 全量覆盖（旧版本立即不可见） |
+| Field | 动态字段，可配 `indexed/stored/weight/analyzer/positions/multi_value` |
+| Analyzer | `zh`（gse 中文分词）、`en`（小写切分）、`keyword`（整串） |
+| Segment | 不可变索引段；写入先进内存表，按阈值落段，后台合并 |
+| 位置 | 命中偏移，同时记录「值序号 + token 序号 + 起始 rune 偏移」 |
 
+## 3. HTTP API
+
+统一响应：`{"code":0,"msg":"ok","request_id":"...","data":{...}}`，非 0 code 同时返回对应 HTTP 状态码。
+
+### 索引
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| PUT | `/v1/indices/{name}` | 创建索引（schema 见上） |
+| GET | `/v1/indices` | 索引列表 |
+| GET | `/v1/indices/{name}` | schema + stats + memory |
+| DELETE | `/v1/indices/{name}` | 删除索引（移入 `.trash`） |
+| GET | `/v1/indices/{name}/stats` | 统计 + 内存指标 |
+| POST | `/v1/indices/{name}/rebuild` | 按 stored 原文原地重建 |
+
+### 文档
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| PUT | `/v1/indices/{name}/docs/{key}` | 写入/覆盖 |
+| GET | `/v1/indices/{name}/docs/{key}` | 读取 stored 字段（多值返回数组） |
+| DELETE | `/v1/indices/{name}/docs/{key}` | 删除 |
+| POST | `/v1/indices/{name}/docs/bulk` | NDJSON 批量（支持 `Content-Encoding: gzip`） |
+| GET | `/v1/indices/{name}/docs/{key}/terms` | **B 端点**：某文档中若干词的全部位置 |
+
+bulk 每行一篇，`{"delete":{"key":"..."}}` 表示删除：
+
+```json
+{"key":"1","url":"u1","fields":{"title":"中国 北京","content":"经济 新闻"}}
+{"key":"2","url":"u2","fields":{"title":"中国 上海","content":"体育 新闻"}}
+{"delete":{"key":"1"}}
+```
+
+返回 `received/indexed/updated/deleted/failed` + 逐行错误（最多 100 条）。
+
+### 搜索
+
+`GET /v1/indices/{name}/search`
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `q` | 必填 | 语法：`词`、`+必须`、`-排除`、`field:词`、`"短语"` |
+| `fields` | default_fields | 限定字段 |
+| `sort` | `score` | `score`/`rel`/`time`/`order`/`freq` |
+| `page` / `size` | 1 / 10 | size ≤ 100；`from+size ≤ 10000` |
+| `highlight` | false | 返回 HTML 片段 |
+| `hl_fields` / `hl_size` / `hl_fragments` / `hl_gap` | 命中字段 / 120 / 2 / 4 | 高亮参数 |
+| `positions` | true | 是否返回 `matches` |
+| `with_fields` / `include_fields` | false / — | 是否返回 stored 原文 |
+| `w_rel` / `w_order` / `w_time` | 索引默认 | 权重覆盖 |
+| `k1` / `b` | 索引默认 | BM25 参数覆盖 |
+
+响应：
+
+```json
+{"code":0,"msg":"ok","data":{
+  "total":1,"page":1,"size":10,"took_ms":0.8,
+  "hits":[{
+    "key":"10086","url":"https://example.com/a/10086",
+    "score":9.87,"rel_score":8.10,"order_int":0.8,"timestamp":1765400000,
+    "fields":{"title":"福彩开奖结果","tags":["福彩","双色球"]},
+    "highlight":{"content":"本期<em>福彩</em><em>双色球</em>开奖…","tags":["<em>福彩</em>","<em>双色球</em>"]},
+    "matches":[{"term":"福彩","field":"content","value_index":0,"positions":[2]}]
+  }]
+}}
+```
+
+- `highlight` 单值字段返回字符串，多值字段返回**按值的数组**；只注入 `<em>`，原文 HTML 已转义。
+- `positions` 为 rune 起始偏移；`value_index` 标识多值字段中的第几个值。
+
+### 联想
+
+`GET /v1/indices/{name}/suggest?q=福&size=10&fields=title,content&type=auto&empty=true`
+
+- 含中文 → 词项前缀；纯 ASCII → 拼音（全拼/首字母），`type` 可强制 `term`/`pinyin`。
+- 返回 `items[].text / df / fields[] / matched_by`，以及 `mode`（term/pinyin/fallback）、`pinyin_available`、`truncated`、`stale_ms`。
+
+`POST /v1/indices/{name}/suggest/reload` 立即重建联想索引。
+
+### 运维
+
+`GET /healthz` → `{"status":"ok","version":"...","uptime_ms":...,"indices":[...],"disk_writable":true}`
+
+## 4. 命令行
+
+```bash
+searchd -config config.yaml            # 启动服务
+searchd -version                       # 打印版本
+searchd segdump -dir data/indices/news/segments/seg_000001 -sample 20
+searchd verify  -dir <段目录>            # 全量解码 + 语义校验
+searchd rebuild -config config.yaml -index news
+searchd snapshot -config config.yaml -index news -out ./snap-news
+searchd restore -snapshot ./snap-news -data ./data -index news
+```
+
+## 5. 配置
+
+见 [config.yaml](config.yaml)，每项都有默认值与注释；环境变量用 `SEARCHD_` 前缀覆盖，例如：
+
+```bash
+SEARCHD_SERVER_ADDR=0.0.0.0:18000 SEARCHD_DATA_PATH=/var/lib/searchd ./searchd
+```
+
+关键项：
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `data.sync` | `interval` | `always` / `interval` / `never`（WAL 落盘策略） |
+| `data.segment_docs` | 25000 | 内存表落段阈值（调小可降低内存峰值） |
+| `data.merge_factor` | 8 | 合并 fanout |
+| `data.merge_max_docs` | 50000 | **单次合并文档上限**（控制合并内存） |
+| `data.docstore_cache_bytes` | 64MB | 原文块缓存 |
+| `server.query_timeout` | 5s | 查询超时 |
+| `log.slow_query_ms` | 50 | 超过即记录慢查询 |
+| `suggest.pinyin` | true | 拼音/首字母联想 |
+
+## 6. Docker
+
+```bash
+docker build -t searchd .
+docker run -d -p 18888:18888 -v searchd-data:/data --name searchd searchd
+curl http://127.0.0.1:18888/healthz
+```
+
+镜像内配置为 [config.docker.yaml](config.docker.yaml)（数据目录 `/data`）。
+
+## 7. 已知限制
+
+- **单机**：无副本、无分布式；靠 WAL + `snapshot` 备份降低风险。
+- **内存**：100 万文档当前约需 2–3 GB（目标 2 GB 内），未达标；详见 [bench/RESULTS.md](bench/RESULTS.md) §4。
+- **短语查询**目前是「同子句内 AND」的近似，不校验相邻位置（P2）。
+- **深分页**上限 10000，未实现 `search_after`。
+- **跨进程锁**未实现（同一数据目录请只起一个实例）。
+- 只支持文本倒排：无向量、无聚合、无数值范围查询。
+
+## 8. 开发
+
+```bash
+go build ./... && go vet ./... && go test ./...
+go run ./cmd/datagen -out bench/docs100k.ndjson -docs 100000 -words 40 -zipf 1.8   # 造数据
+go run ./cmd/bench -mode write  -base http://127.0.0.1:18888 -index news -file bench/docs100k.ndjson
+go run ./cmd/bench -mode search -base http://127.0.0.1:18888 -index news -n 3000 -c 4
+```
+
+Windows 无 cgo，`go test -race` 请用 CI（Linux job）执行。

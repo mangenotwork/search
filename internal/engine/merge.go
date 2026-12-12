@@ -66,7 +66,9 @@ func (ix *Index) needsMerge() bool {
 	return len(ix.segments) > ix.cfg.Data.MergeFactor
 }
 
-// pickMergeSourcesLocked 选最小的 factor 个段（tiered 的简化版）。
+// pickMergeSourcesLocked 选最小的若干个段（tiered 的简化版）。
+// 同时受 merge_factor 与 merge_max_docs 约束：合并会把源段文档全量装入内存，
+// 因此必须限制单次合并的文档总量，否则 100 万级语料会出现 GB 级峰值。
 func (ix *Index) pickMergeSourcesLocked(factor int) (sources []*segment.SegmentReader, remaining []*segment.SegmentReader) {
 	if factor > len(ix.segments) {
 		factor = len(ix.segments)
@@ -78,7 +80,24 @@ func (ix *Index) pickMergeSourcesLocked(factor int) (sources []*segment.SegmentR
 	sort.SliceStable(bySize, func(i, j int) bool {
 		return bySize[i].Meta().MaxDoc < bySize[j].Meta().MaxDoc
 	})
-	sources = bySize[:factor]
+
+	maxDocs := ix.cfg.Data.MergeMaxDocs
+	var picked, docs uint32
+	for _, s := range bySize {
+		if picked >= uint32(factor) || len(sources) >= factor {
+			break
+		}
+		next := docs + s.Meta().MaxDoc
+		if len(sources) >= 2 && maxDocs > 0 && next > uint32(maxDocs) {
+			break
+		}
+		sources = append(sources, s)
+		docs = next
+		picked++
+	}
+	if len(sources) < 2 {
+		return nil, nil
+	}
 	for _, s := range ix.segments {
 		isSource := false
 		for _, src := range sources {

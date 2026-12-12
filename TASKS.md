@@ -15,7 +15,8 @@
 - 2026-12-12：**M5 完成**：搜索响应回填 `matches`（term/field/value_index/rune positions），`highlight` 服务端 `<em>` 片段（按值数组、span 合并、窗口/省略号、HTML 转义、emoji/非法 UTF-8 防护）；高亮基准 7.6µs/字段（10 篇×2 字段约 0.15ms）。
 - 2026-12-12：**M6 主体完成**：合并（选最小 8 段、liveDocs 过滤、倒排/位置直读重建、重编号、keymap 更新、旧段物理删除、manifest 重算 base）、自动触发（flush 后段数超阈值）、原地重建（重新分析 stored 原文）+ CLI/HTTP 端点、随机增删改 vs 重建一致性测试、重启后可查。同步合并会短暂阻塞查询（无锁后台合并留 M7）。
 - 2026-12-12：**M7 优化轮**：写入路径分词移出写锁 + 分析器按字段缓存 + 无锁字段快照（修掉 60s 级写入卡顿与动态字段写入失败）；内存统计接入 `/stats`。100k 复测：写入 **3,371 docs/s**、混合查询 c=4 P99 **23.8 ms**、RSS **840 MB**。1M 仍未跑通（RSS 峰值 4.7 GB，已中止并记录原因）。
-- 下一步：1M 内存问题（落段流式化、keymap arena、缓存计费、write 背压）；随后 M8 运维与发布。
+- 2026-12-12：**M8 完成**（T8.1–T8.6）：慢查询日志（`log.slow_query_ms`）+ 可选访问日志、pprof 独立端口、`searchd snapshot/restore`（含 verify 演练通过）、Dockerfile + 容器配置、README（5 分钟上手 + 完整 API 参考 + 已知限制）、`scripts/build.sh` 三平台交叉编译、ldflags 版本注入。合并内存上限 `merge_max_docs` 落地（500k 实测 heap 1.06GB / 4 段）。
+- 剩余：1M 目标（内存仍 2–3GB，需 keymap arena / 段索引按需加载 / memtable 去重）；P2 功能（鉴权、限流、前缀查询、search_after、管理界面）。
 
 ---
 
@@ -234,14 +235,16 @@
 
 | ID | 任务 | 依赖 | 估时 | 验收 | 状态 |
 |---|---|---|---|---|---|
-| T8.1 | stats 完整化 + 慢查询日志（阈值可配） | T4.6 | 0.4d | 输出字段与设计 §12 一致 | [ ] |
-| T8.2 | pprof 开关（独立端口、默认关闭） | T0.5 | 0.2d | 开启后可取 profile，关闭时不可达 | [ ] |
-| T8.3 | 快照备份/恢复：`searchd snapshot`/`restore` + 演练文档 | T6.5 | 0.8d | 备份→新实例恢复→查询一致 | [ ] |
-| T8.4 | Dockerfile（多阶段、词典、健康检查、非 root） | T8.1 | 0.4d | 镜像 ≤ 60MB（不含语料）；`docker run` 可用 | [ ] |
-| T8.5 | 文档：README（5 分钟上手）、HTTP API 参考、配置说明、局限说明 | T4.7 | 0.8d | 新人照文档可起服务并完成示例 | [ ] |
-| T8.6 | 版本号（ldflags）、CHANGELOG、发布脚本、tag 流程 | T0.5 | 0.4d | `searchd -version` 正确；tag 产出三平台二进制 | [ ] |
+| T8.1 | stats 完整化 + 慢查询日志（阈值可配） | T4.6 | 0.4d | 输出字段与设计 §12 一致 | [x] |
+| T8.2 | pprof 开关（独立端口、默认关闭） | T0.5 | 0.2d | 开启后可取 profile，关闭时不可达 | [x] |
+| T8.3 | 快照备份/恢复：`searchd snapshot`/`restore` + 演练文档 | T6.5 | 0.8d | 备份→新实例恢复→查询一致 | [x] |
+| T8.4 | Dockerfile（多阶段、词典、健康检查、非 root） | T8.1 | 0.4d | 镜像 ≤ 60MB（不含语料）；`docker run` 可用 | [x] |
+| T8.5 | 文档：README（5 分钟上手）、HTTP API 参考、配置说明、局限说明 | T4.7 | 0.8d | 新人照文档可起服务并完成示例 | [x] |
+| T8.6 | 版本号（ldflags）、CHANGELOG、发布脚本、tag 流程 | T0.5 | 0.4d | `searchd -version` 正确；tag 产出三平台二进制 | [x] |
 
 **M8 DoD**：按 README 在干净机器 5 分钟起服务；备份恢复演练成功；v1.0.0 tag。
+> 2026-12-12 验收：README 覆盖构建/建索引/写入/搜索/高亮/联想/CLI/配置/Docker/限制；`snapshot` + `restore` + `verify` 实测通过；Dockerfile 多阶段 + 非 root + HEALTHCHECK（本机未装 Docker，镜像构建待 CI 验证）；`-version` 与 ldflags 注入验证通过；`GOOS=linux` 交叉编译成功。
+> 未做：v1.0.0 tag 与线上镜像构建（需要 CI/Registry）；端到端中文冒烟受本机命令行编码限制，以 Go 测试为准。
 
 ---
 

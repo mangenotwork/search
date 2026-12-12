@@ -47,6 +47,18 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, r, err)
 		return
 	}
+	// 慢查询日志：超过阈值时记录查询与本轮扫描信息。
+	if threshold := s.cfg.Log.SlowQueryMS; threshold > 0 && res.TookMS >= float64(threshold) {
+		s.log.Warn("slow_query",
+			"request_id", RequestIDFrom(r.Context()),
+			"index", ix.Name(),
+			"q", q,
+			"page", res.Page,
+			"size", res.Size,
+			"total", res.Total,
+			"took_ms", res.TookMS,
+		)
+	}
 
 	hits := make([]map[string]any, 0, len(res.Hits))
 	withPositions := parseBoolDefault(r.URL.Query().Get("positions"), true)

@@ -63,6 +63,7 @@ type DataConfig struct {
 	MemtableBytes      int64  `yaml:"memtable_bytes"`
 	SegmentDocs        int    `yaml:"segment_docs"`
 	MergeFactor        int    `yaml:"merge_factor"`
+	MergeMaxDocs       int    `yaml:"merge_max_docs"`
 	DocstoreCacheBytes int64  `yaml:"docstore_cache_bytes"`
 }
 
@@ -86,7 +87,9 @@ type SuggestConfig struct {
 }
 
 type LogConfig struct {
-	Level string `yaml:"level"`
+	Level       string `yaml:"level"`
+	SlowQueryMS int    `yaml:"slow_query_ms"` // 超过该耗时记录慢查询
+	AccessLog   bool   `yaml:"access_log"`    // 是否打印访问日志
 }
 
 type AnalyzerConfig struct {
@@ -110,8 +113,9 @@ func Default() *Config {
 			Path:               "./data",
 			Sync:               "interval",
 			MemtableBytes:      96 << 20,
-			SegmentDocs:        100000,
+			SegmentDocs:        25000,
 			MergeFactor:        8,
+			MergeMaxDocs:       50000,
 			DocstoreCacheBytes: 64 << 20,
 		},
 		Search: SearchConfig{
@@ -130,7 +134,11 @@ func Default() *Config {
 			PinyinMaxVariants: 4,
 			PinyinKeyMaxBytes: 64,
 		},
-		Log: LogConfig{Level: "info"},
+		Log: LogConfig{
+			Level:       "info",
+			SlowQueryMS: 50,
+			AccessLog:   true,
+		},
 		Analyzer: AnalyzerConfig{
 			FilterPos: []string{"w", "u", "uj", "y", "a", "e", "d"},
 		},
@@ -235,6 +243,9 @@ func (c *Config) Validate() error {
 	if c.Data.MergeFactor < 2 || c.Data.MergeFactor > 64 {
 		return fmt.Errorf("data.merge_factor: 取值 2..64，当前 %d", c.Data.MergeFactor)
 	}
+	if c.Data.MergeMaxDocs < 1000 {
+		return fmt.Errorf("data.merge_max_docs: 至少 1000，当前 %d", c.Data.MergeMaxDocs)
+	}
 	if c.Data.DocstoreCacheBytes < 0 {
 		return fmt.Errorf("data.docstore_cache_bytes: 不能为负")
 	}
@@ -274,6 +285,9 @@ func (c *Config) Validate() error {
 	case "debug", "info", "warn", "warning", "error":
 	default:
 		return fmt.Errorf("log.level: 非法值 %q（可选 debug/info/warn/error）", c.Log.Level)
+	}
+	if c.Log.SlowQueryMS < 0 {
+		return fmt.Errorf("log.slow_query_ms: 不能为负")
 	}
 
 	if c.Analyzer.Dict != "" {

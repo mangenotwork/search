@@ -30,7 +30,7 @@ func New(cfg *config.Config, eng *engine.Engine, log *slog.Logger) *Server {
 		recoverMiddleware(log),
 		requestIDMiddleware,
 		bodyLimitMiddleware(cfg.Server.MaxBodyBytes),
-		accessLogMiddleware(log),
+		accessLogMiddleware(log, cfg.Log.AccessLog),
 	)
 	return s
 }
