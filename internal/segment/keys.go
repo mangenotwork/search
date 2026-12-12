@@ -42,9 +42,12 @@ func (w *KeysWriter) Close() error {
 	return w.f.Close()
 }
 
-// KeysReader 全量载入 keys.dat。
+// KeysReader 以「字节池 + 偏移」保存 key，避免为每个文档分配独立字符串对象。
+// 100 万文档时若用 []string，会产生 100 万个指针对象，显著拖慢 GC（实测占 1M 查询 CPU 的大头）。
 type KeysReader struct {
-	keys     []string
+	arena    []byte
+	offsets  []int32
+	lengths  []uint16
 	versions []uint64
 }
 
@@ -56,6 +59,7 @@ func OpenKeysReader(path string) (*KeysReader, error) {
 	}
 	r := &KeysReader{}
 	off := 0
+	arena := make([]byte, 0, len(raw)/2)
 	for off < len(raw) {
 		keyLen, err := readUvarintAt(raw, &off)
 		if err != nil {
@@ -64,27 +68,39 @@ func OpenKeysReader(path string) (*KeysReader, error) {
 		if uint64(off)+keyLen > uint64(len(raw)) {
 			return nil, fmt.Errorf("key 越界")
 		}
-		key := string(raw[off : off+int(keyLen)])
+		r.offsets = append(r.offsets, int32(len(arena)))
+		r.lengths = append(r.lengths, uint16(keyLen))
+		arena = append(arena, raw[off:off+int(keyLen)]...)
 		off += int(keyLen)
 		version, err := readUvarintAt(raw, &off)
 		if err != nil {
 			return nil, fmt.Errorf("解析 version 失败: %w", err)
 		}
-		r.keys = append(r.keys, key)
 		r.versions = append(r.versions, version)
 	}
+	r.arena = arena
 	return r, nil
 }
 
 // Len 返回文档数。
-func (r *KeysReader) Len() int { return len(r.keys) }
+func (r *KeysReader) Len() int { return len(r.offsets) }
 
-// Key 返回 localDocId 对应的 key。
+// Key 返回 localDocId 对应的 key（会分配一个小字符串，仅用于输出）。
 func (r *KeysReader) Key(local uint32) (string, bool) {
-	if int(local) >= len(r.keys) {
+	if int(local) >= len(r.offsets) {
 		return "", false
 	}
-	return r.keys[local], true
+	off := r.offsets[local]
+	return string(r.arena[off : off+int32(r.lengths[local])]), true
+}
+
+// KeyNoAlloc 以字节切片返回 key（调用方不得修改）。
+func (r *KeysReader) KeyNoAlloc(local uint32) ([]byte, bool) {
+	if int(local) >= len(r.offsets) {
+		return nil, false
+	}
+	off := r.offsets[local]
+	return r.arena[off : off+int32(r.lengths[local])], true
 }
 
 // Version 返回 localDocId 的 version。
@@ -96,9 +112,11 @@ func (r *KeysReader) Version(local uint32) (uint64, bool) {
 }
 
 // ForEach 顺序遍历 key/version。
-func (r *KeysReader) ForEach(fn func(local uint32, key string, version uint64) error) error {
-	for i := range r.keys {
-		if err := fn(uint32(i), r.keys[i], r.versions[i]); err != nil {
+func (r *KeysReader) ForEach(fn func(local uint32, key []byte, version uint64) error) error {
+	for i := range r.offsets {
+		off := r.offsets[i]
+		key := r.arena[off : off+int32(r.lengths[i])]
+		if err := fn(uint32(i), key, r.versions[i]); err != nil {
 			return err
 		}
 	}
@@ -107,7 +125,9 @@ func (r *KeysReader) ForEach(fn func(local uint32, key string, version uint64) e
 
 // Close 释放内存。
 func (r *KeysReader) Close() error {
-	r.keys = nil
+	r.arena = nil
+	r.offsets = nil
+	r.lengths = nil
 	r.versions = nil
 	return nil
 }

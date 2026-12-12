@@ -1,4 +1,4 @@
-# 性能基线（bench/RESULTS.md）
+﻿# 性能基线（bench/RESULTS.md）
 
 - 日期：2026-12-12
 - 机器：Windows / 11th Gen i5-11400F（6C12T）/ 32GB RAM / SSD
@@ -99,7 +99,34 @@ RSS 峰值 **1.93 GB**、段数 12、0 失败。
 - 另外发现并修复了一个真实 bug：`http.Server.WriteTimeout=30s` 会覆盖整个 handler 执行时间，
   长 bulk 会被强制断连 → 已改为不设 WriteTimeout，写入侧超时由 `server.ingest_timeout`（默认 300s）控制。
 
-### 4.2 1M 搜索延迟
+### 4.2 1M 搜索延迟（进程内基准，真实语料分布）
+
+`internal/engine/search_bench_test.go` 在同一进程内构建 100 万篇（1600 词、幂律分布），
+再用 `BenchmarkSearchSingleTerm / BenchmarkSearchMultiTerm` 计时：
+
+| 版本 | 单常见词 | 多词 |
+|---|---|---|
+| 优化前 | 69.7 ms | 145.4 ms |
+| + 紧凑 keymap（开放寻址 + 字节池） | 44.8 ms | — |
+| + 紧凑 keys.dat 读取（去掉 100 万字符串对象） | **30.4 ms** | **59.7 ms** |
+
+来源：`go tool pprof -top`（1M 单常见词）
+
+- 优化前：**78.7% CPU 在 GC**（`gcDrain`/`scanobject`/`findObject`），扫描本身占比很小。
+- 两次紧凑化后 GC 仍占约 75%，但绝对耗时下降一半以上 —— 说明瓶颈是**对象数量**而非倒排扫描。
+- 100k 同基准：单常见词 3.02–3.71 ms（GOGC=200 比 50 快约 19%）。
+
+结论与后续：
+
+1. **1M 单常见词 30.4 ms（进程内）**，仍未达到 NFR-3 的 20 ms，但已从 70 ms 降下来。
+   HTTP 全链路另加序列化与位置回填开销。
+2. 剩余 GC 压力主要来自 **docstore 缓存里的 `StoredDoc`（map + 切片）**；
+   下一步可把原文缓存改为「压缩块 + 按需解压单文档」或调小缓存。
+3. `runtime.gc_percent` 是有效旋钮：100k 测 GOGC 200 比 50 快 19%，
+   1M 下收益更大（堆更大、GC 更贵）；代价是内存占用上升。
+   默认保持 50（省内存），搜索优先场景建议 100–200 且 `memory_limit_mb: 0`。
+4. block-max WAND 对**多词**有效（59.7 ms），对单常见词无帮助。
+
 
 在 45 万篇的真实语料（1600 词 Zipf）上，经过本轮优化（位解包字级化、查询缓冲池化、
 `positions` 默认关闭）后：
@@ -120,24 +147,10 @@ RSS 峰值 **1.93 GB**、段数 12、0 失败。
 
 ### 4.3 后续优化项（按收益排序）
 
-1. **block-max WAND / 阈值剪枝**（T3.8 未实现）：高 df 场景收益最大。
-2. **减少段数**：段数从 12 降到 4–6，可减少每词跨段字典查找与块读取。
-3. **keymap arena**：100 万 key 约 150 MB，且对象数多，是 GC 成本的主要来源。
-4. **gse 词典**：192 MB 固定；可换精简词典或按需加载（牺牲分词质量）。
-
-
-
-### 4.2 本轮已修复
-
-- 分词/字段解析移出写锁（此前分区分析持有写锁，落段期间写入被长时间阻塞，出现 60 s 级超时）。
-- 分析器按字段缓存（此前每篇文档重建分析器，吞吐掉到 ~1.5k docs/s）。
-- 动态字段注册后刷新无锁字段快照（此前新增字段的文档会因「字段不可检索」写入失败）。
-
-### 4.3 其他
-
-- `-race` 仅在 Linux CI 执行（Windows 无 cgo）。
-- 深分页限制 10000，未实现 search_after。
-- T3.8（block-max WAND）未实现：位图 + 分数数组方案已足够快，WAND 留作 1M+ 优化项。
+1. **docstore 缓存瘦身**：`StoredDoc` 的 map/切片是剩余 GC 压力的主要来源。
+2. **block-max WAND**：多词查询（当前 59.7 ms）可显著受益。
+3. **减少段数**：段数 12 → 4–6 可减少跨段字典查找。
+4. **gse 词典**：192 MB 固定成本，可换精简词典。
 
 ## 5. 复现命令
 
@@ -160,17 +173,3 @@ go run ./cmd/bench -mode search -base http://127.0.0.1:18899 -index news -n 3000
 用于定位增长来源（本轮 100k 稳态：heap_alloc 约 325 MB、heap_sys 约 1.1 GB、RSS 840 MB）。
 
 
-## 5. 复现命令
-
-```bash
-# 生成 100k 数据
-go run ./cmd/datagen -out bench/docs100k.ndjson -docs 100000 -seed 11 -words 40 -zipf 1.8
-
-# 启动服务（示例配置见 bench/config-100k.yaml）
-./bench/searchd.exe -config bench/config-100k.yaml
-
-# 建索引 + 写入 + 查询
-go run ./cmd/bench -mode write  -base http://127.0.0.1:18899 -index news -file bench/docs100k_v2.ndjson -batch 1000
-go run ./cmd/bench -mode search -base http://127.0.0.1:18899 -index news -n 3000 -c 4 \
-  -queries '国安,民生,经济,国安 民生,经济 发展,国安 民生 经济'
-```

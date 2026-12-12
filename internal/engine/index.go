@@ -161,16 +161,17 @@ func openIndex(cfg *config.Config, log *slog.Logger, dir string) (*Index, error)
 
 	// 从段重建 keymap：live → 正常条目；已删 → 墓碑（保留 version）。
 	for _, r := range ix.segments {
-		if err := r.Keys().ForEach(func(local uint32, key string, version uint64) error {
+		if err := r.Keys().ForEach(func(local uint32, key []byte, version uint64) error {
+			k := string(key)
 			entry := keyEntry{
 				Ref:     segment.DocRef{SegmentID: r.Meta().ID, LocalDocID: local},
 				Version: version,
 				Deleted: !r.Live(local),
 			}
-			if old, ok := ix.km.Get(key); ok && old.Version > version {
+			if old, ok := ix.km.Get(k); ok && old.Version > version {
 				return nil
 			}
-			ix.km.Put(key, entry)
+			ix.km.Put(k, entry)
 			return nil
 		}); err != nil {
 			ix.closeSegments()
