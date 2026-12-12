@@ -161,7 +161,7 @@ func (ix *Index) mergeSourcesLocked(sources []*segment.SegmentReader) error {
 		_ = os.RemoveAll(tmp)
 		return fmt.Errorf("发布合并段失败: %w", err)
 	}
-	reader, err := segment.OpenSegment(finalDir, ix.cfg.Data.DocstoreCacheBytes)
+	reader, err := segment.OpenSegment(finalDir, ix.cfg.Data.DocstoreCacheBytes, ix.cfg.Search.PostingsCacheBlocks)
 	if err != nil {
 		return fmt.Errorf("打开合并段失败: %w", err)
 	}

@@ -7,7 +7,7 @@ import (
 // VerifySegment 全量解码并做语义校验（比 footer CRC 更严格）：
 // term/df/maxTF、倒排与位置、norms、docstore/keys/docmeta、live 计数。
 func VerifySegment(dir string) error {
-	r, err := OpenSegment(dir, 0)
+	r, err := OpenSegment(dir, 0, 0)
 	if err != nil {
 		return err
 	}

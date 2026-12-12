@@ -274,8 +274,8 @@ type PostingsReader struct {
 	cache   *postingsCache
 }
 
-// OpenPostings 打开 post.dat / pos.dat / skip.dat。
-func OpenPostings(postPath, posPath, skipPath string) (*PostingsReader, error) {
+// OpenPostings 打开 post.dat / pos.dat / skip.dat；cacheBlocks<=0 表示不缓存。
+func OpenPostings(postPath, posPath, skipPath string, cacheBlocks int) (*PostingsReader, error) {
 	post, err := os.Open(postPath)
 	if err != nil {
 		return nil, fmt.Errorf("打开 %s 失败: %w", postPath, err)
@@ -298,7 +298,7 @@ func OpenPostings(postPath, posPath, skipPath string) (*PostingsReader, error) {
 	}
 	return &PostingsReader{
 		post: post, pos: pos, skipRaw: skipRaw,
-		cache: newPostingsCache(4096), // 约 4096 块 × 128 条 ≈ 20MB 上限
+		cache: newPostingsCache(cacheBlocks),
 	}, nil
 }
 

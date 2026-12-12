@@ -73,7 +73,7 @@ func TestBuildAndOpenSegment(t *testing.T) {
 		t.Fatalf("字段数不符: %d", len(meta.Fields))
 	}
 
-	r, err := OpenSegment(dir, 1<<20)
+	r, err := OpenSegment(dir, 1<<20, 0)
 	if err != nil {
 		t.Fatalf("OpenSegment 失败: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestBuildEmptySegment(t *testing.T) {
 	if err := PublishSegment(tmp, final); err != nil {
 		t.Fatal(err)
 	}
-	r, err := OpenSegment(final, 0)
+	r, err := OpenSegment(final, 0, 0)
 	if err != nil {
 		t.Fatalf("空段打开失败: %v", err)
 	}

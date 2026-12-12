@@ -58,7 +58,7 @@ func TestBuildSegment100k(t *testing.T) {
 	if err := ValidateSegment(tmp); err != nil {
 		t.Fatalf("校验失败: %v", err)
 	}
-	r, err := OpenSegment(tmp, 0)
+	r, err := OpenSegment(tmp, 0, 0)
 	if err != nil {
 		t.Fatalf("打开失败: %v", err)
 	}

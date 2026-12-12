@@ -144,7 +144,7 @@ func (m *merger) run() (bool, error) {
 		_ = os.RemoveAll(tmp)
 		return false, fmt.Errorf("发布合并段失败: %w", err)
 	}
-	reader, err := segment.OpenSegment(finalDir, ix.cfg.Data.DocstoreCacheBytes)
+	reader, err := segment.OpenSegment(finalDir, ix.cfg.Data.DocstoreCacheBytes, ix.cfg.Search.PostingsCacheBlocks)
 	if err != nil {
 		return false, fmt.Errorf("打开合并段失败: %w", err)
 	}

@@ -95,7 +95,7 @@ func (ix *Index) Rebuild() error {
 		_ = os.RemoveAll(tmp)
 		return fmt.Errorf("发布重建段失败: %w", err)
 	}
-	reader, err := segment.OpenSegment(finalDir, ix.cfg.Data.DocstoreCacheBytes)
+	reader, err := segment.OpenSegment(finalDir, ix.cfg.Data.DocstoreCacheBytes, ix.cfg.Search.PostingsCacheBlocks)
 	if err != nil {
 		return fmt.Errorf("打开重建段失败: %w", err)
 	}

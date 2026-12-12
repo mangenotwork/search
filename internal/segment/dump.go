@@ -23,7 +23,7 @@ func Dump(dir string, sample int) (*DumpInfo, error) {
 		sample = 0
 	}
 	start := time.Now()
-	r, err := OpenSegment(dir, 0)
+	r, err := OpenSegment(dir, 0, 0)
 	if err != nil {
 		return nil, err
 	}

@@ -64,6 +64,23 @@ type ServerConfig struct {
 	MaxBodyBytes  int64       `yaml:"max_body_bytes"`
 	Pprof         PprofConfig `yaml:"pprof"`
 	Token         string      `yaml:"token"`
+	Tokens        []string    `yaml:"tokens"`
+	RateLimitQPS  int         `yaml:"rate_limit_qps"`
+	RateBurst     int         `yaml:"rate_burst"`
+}
+
+// AuthTokens 返回生效的 token 列表（token 与 tokens 合并）。
+func (s ServerConfig) AuthTokens() []string {
+	out := make([]string, 0, len(s.Tokens)+1)
+	if s.Token != "" {
+		out = append(out, s.Token)
+	}
+	for _, t := range s.Tokens {
+		if t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 type PprofConfig struct {
@@ -84,6 +101,10 @@ type DataConfig struct {
 type SearchConfig struct {
 	Concurrency   int `yaml:"concurrency"`
 	CandidatePool int `yaml:"candidate_pool"`
+	// WarmupTerms >0 时启动后在后台预热 df 最高的若干个词的倒排块。
+	WarmupTerms int `yaml:"warmup_terms"`
+	// PostingsCacheBlocks 是每段缓存的倒排块数量（≈ blocks × 128 × 8B）。
+	PostingsCacheBlocks int `yaml:"postings_cache_blocks"`
 }
 
 type SuggestConfig struct {
@@ -134,8 +155,10 @@ func Default() *Config {
 			DocstoreCacheBytes: 64 << 20,
 		},
 		Search: SearchConfig{
-			Concurrency:   16,
-			CandidatePool: 2000,
+			Concurrency:         16,
+			CandidatePool:       2000,
+			WarmupTerms:         200,
+			PostingsCacheBlocks: 4096,
 		},
 		Suggest: SuggestConfig{
 			Enabled:           true,
@@ -274,6 +297,25 @@ func (c *Config) Validate() error {
 	}
 	if c.Search.CandidatePool < 100 {
 		return fmt.Errorf("search.candidate_pool: 至少 100，当前 %d", c.Search.CandidatePool)
+	}
+	if c.Search.WarmupTerms < 0 {
+		return fmt.Errorf("search.warmup_terms: 不能为负")
+	}
+	if c.Search.PostingsCacheBlocks < 0 {
+		return fmt.Errorf("search.postings_cache_blocks: 不能为负")
+	}
+
+	if c.Server.RateLimitQPS < 0 {
+		return fmt.Errorf("server.rate_limit_qps: 不能为负")
+	}
+	if c.Server.RateBurst < 0 {
+		return fmt.Errorf("server.rate_burst: 不能为负")
+	}
+	if c.Server.RateBurst == 0 {
+		c.Server.RateBurst = 1
+	}
+	if c.Server.RateLimitQPS > 0 && c.Server.RateBurst < c.Server.RateLimitQPS {
+		c.Server.RateBurst = c.Server.RateLimitQPS
 	}
 
 	if c.Suggest.Enabled {

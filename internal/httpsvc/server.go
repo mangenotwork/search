@@ -31,6 +31,8 @@ func New(cfg *config.Config, eng *engine.Engine, log *slog.Logger) *Server {
 		requestIDMiddleware,
 		bodyLimitMiddleware(cfg.Server.MaxBodyBytes),
 		accessLogMiddleware(log, cfg.Log.AccessLog),
+		rateLimitMiddleware(newRateLimiter(cfg.Server.RateLimitQPS, cfg.Server.RateBurst)),
+		authMiddleware(cfg.Server.AuthTokens()),
 	)
 	return s
 }

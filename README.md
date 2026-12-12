@@ -146,6 +146,29 @@ bulk 每行一篇，`{"delete":{"key":"..."}}` 表示删除：
 
 `GET /healthz` → `{"status":"ok","version":"...","uptime_ms":...,"indices":[...],"disk_writable":true}`
 
+## 3.1 安全与限流
+
+服务默认对所有人开放（内网/单机场景）。对公网暴露时必须配置：
+
+```yaml
+server:
+  token: "your-secret"          # 或 tokens: ["a","b"] 支持多 token
+  rate_limit_qps: 50            # 每客户端 IP 的令牌桶
+  rate_burst: 50
+```
+
+客户端任选一种传法：
+
+```bash
+curl -H 'Authorization: Bearer your-secret' ...
+curl -H 'X-API-Token: your-secret' ...
+```
+
+- 缺失或错误 → `401`（`code=401`）；超限 → `429`，并带 `Retry-After` 头。
+- `/healthz` 不鉴权、不限流，便于探活。
+- 客户端 IP 优先取 `X-Forwarded-For` 首个，否则用连接地址（前置代理时请确保该头可信）。
+- token 用常量时间比较，避免计时侧信道。
+
 ## 4. 命令行
 
 ```bash
@@ -175,6 +198,11 @@ SEARCHD_SERVER_ADDR=0.0.0.0:18000 SEARCHD_DATA_PATH=/var/lib/searchd ./searchd
 | `data.merge_factor` | 8 | 合并 fanout |
 | `data.merge_max_docs` | 50000 | **单次合并文档上限**（控制合并内存） |
 | `data.docstore_cache_bytes` | 64MB | 原文块缓存 |
+| `search.warmup_terms` | 200 | 启动后在后台预热的词数（按 df 取前 N） |
+| `search.postings_cache_blocks` | 4096 | 每段倒排块缓存条数（0 关闭） |
+| `server.token` / `server.tokens` | 空 | 静态 token 鉴权（空=不鉴权） |
+| `server.rate_limit_qps` | 0 | 按客户端 IP 的令牌桶 QPS 上限（0=不限流） |
+| `server.rate_burst` | 0 | 令牌桶容量 |
 | `runtime.gc_percent` | 50 | 对应 GOGC；越小堆越紧凑、GC 更频繁 |
 | `runtime.memory_limit_mb` | 0 | 对应 GOMEMLIMIT；0 = 不限制。**不要设得接近存活堆**（1M 语料建议 ≥1.5GB 或留 0） |
 | `runtime.free_os_memory_seconds` | 300 | 周期性把空闲内存归还操作系统，0 = 关闭 |
@@ -195,8 +223,8 @@ curl http://127.0.0.1:18888/healthz
 
 ## 7. 已知限制
 
-- **冷启动**：进程刚起、页缓存为空时首个查询可能耗时数百毫秒到约 1 秒（需从磁盘读倒排块并初始化分析器）。
-  服务端会记录 `slow_query` 日志；生产环境建议启动后预热热点查询。
+- **冷启动**：启动时会同步加载分词词典（约 200 MB，耗时约 1 秒），随后在后台预热门词；
+  进程就绪后首个查询约 20 ms（未预加载时约 1.5 秒）。启动耗时因此约增加 1 秒，属可预期行为。
 - **单机**：无副本、无分布式；靠 WAL + `snapshot` 备份降低风险。
 - **内存**：常驻约 200 MB 是 gse 中文词典（固定成本）；100 万文档实测见 [bench/RESULTS.md](bench/RESULTS.md) §4。
   搜索优先时 `runtime.gc_percent` 建议 100–200（GC 更少、延迟更低，代价是内存上升）；内存优先时用 50。`memory_limit_mb` 若要设，必须 ≥ 存活堆的 1.5 倍（1M 语料建议 ≥1.5GB 或留 0），设得过紧会导致 GC 饥饿、批量写入变慢。

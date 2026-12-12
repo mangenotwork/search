@@ -150,7 +150,7 @@ func openIndex(cfg *config.Config, log *slog.Logger, dir string) (*Index, error)
 	ix.refreshFieldRegistryLocked()
 	for _, ms := range m.Segments {
 		p := filepath.Join(dir, "segments", ms.Dir)
-		r, err := segment.OpenSegment(p, cfg.Data.DocstoreCacheBytes)
+		r, err := segment.OpenSegment(p, cfg.Data.DocstoreCacheBytes, cfg.Search.PostingsCacheBlocks)
 		if err != nil {
 			ix.closeSegments()
 			return nil, fmt.Errorf("打开段 %s 失败: %w", ms.Dir, err)
@@ -219,6 +219,17 @@ func openIndex(cfg *config.Config, log *slog.Logger, dir string) (*Index, error)
 	ix.wg.Add(1)
 	go ix.writerLoop()
 	ix.merger = newMerger(ix)
+	// 启动时同步加载默认字段的分析器：gse 词典约 200 MB，首次加载耗时可接近 1 秒。
+	// 放在启动阶段（可预期）比留到首个查询（表现为首查 1 秒）更好。
+	for _, id := range ix.defaultFields {
+		if _, err := ix.analyzerFor(id); err != nil {
+			ix.log.Warn("预加载分析器失败", "index", ix.name, "field", id, "err", err)
+		}
+	}
+	// 启动后在后台预热热点词的倒排块，降低冷启动首个查询延迟。
+	if cfg.Search.WarmupTerms > 0 && len(ix.segments) > 0 {
+		ix.WarmupAsync(cfg.Search.WarmupTerms, 2*time.Minute)
+	}
 	return ix, nil
 }
 
@@ -471,7 +482,7 @@ func (ix *Index) flushLocked() error {
 		_ = os.RemoveAll(tmp)
 		return fmt.Errorf("发布段失败: %w", err)
 	}
-	reader, err := segment.OpenSegment(finalDir, ix.cfg.Data.DocstoreCacheBytes)
+	reader, err := segment.OpenSegment(finalDir, ix.cfg.Data.DocstoreCacheBytes, ix.cfg.Search.PostingsCacheBlocks)
 	if err != nil {
 		return fmt.Errorf("打开新段失败: %w", err)
 	}

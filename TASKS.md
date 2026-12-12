@@ -367,3 +367,5 @@ T8.x（可在 M6/M7 期间并行）
 - [ ] v1.1：postings 多级跳表 / PFOR 压缩（10M+ 或超长倒排时）
 - [ ] v1.1：merge 的 expungeDeletes / 删除预算（大批删除后主动回收）
 - [ ] v1.1：term vectors（按文档词表 + 位置/偏移），加速 B 与免重分析高亮
+
+- 2026-12-12：**安全与运维增强**：静态 token 鉴权（`server.token`/`tokens`，Bearer 或 X-API-Token，常量时间比较，401）、按 IP 令牌桶限流（`rate_limit_qps`/`rate_burst`，429 + Retry-After）、`search.postings_cache_blocks` 可配、`search.warmup_terms` 启动后台预热；**冷启动首查 1511ms → 20.7ms**（启动时同步预加载 gse 分析器）。均含单测（`auth_test.go`、`warmup_test.go`）与端到端验证。

@@ -27,7 +27,9 @@ type SegmentReader struct {
 }
 
 // OpenSegment 打开段：先做完整性校验，再载入各文件。
-func OpenSegment(dir string, cacheBytes int64) (*SegmentReader, error) {
+// OpenSegment 打开一个段；cacheBytes 是 docstore 块缓存上限，
+// postingsCacheBlocks 是倒排块缓存条数（0 表示不缓存，适合 dump/verify 等一次性读取）。
+func OpenSegment(dir string, cacheBytes int64, postingsCacheBlocks int) (*SegmentReader, error) {
 	if err := ValidateSegment(dir); err != nil {
 		return nil, err
 	}
@@ -59,7 +61,7 @@ func OpenSegment(dir string, cacheBytes int64) (*SegmentReader, error) {
 		_ = docmeta.Close()
 		return nil, err
 	}
-	postings, err := OpenPostings(dir+"/post.dat", dir+"/pos.dat", dir+"/skip.dat")
+	postings, err := OpenPostings(dir+"/post.dat", dir+"/pos.dat", dir+"/skip.dat", postingsCacheBlocks)
 	if err != nil {
 		_ = docstore.Close()
 		_ = docmeta.Close()

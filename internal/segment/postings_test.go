@@ -33,7 +33,7 @@ func openSingleList(t *testing.T, w *PostingsWriter, entries []PostingEntry, pos
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close 失败: %v", err)
 	}
-	r, err := OpenPostings(postPath, posPath, skipPath)
+	r, err := OpenPostings(postPath, posPath, skipPath, 64)
 	if err != nil {
 		t.Fatalf("OpenPostings 失败: %v", err)
 	}
