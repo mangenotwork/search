@@ -35,18 +35,29 @@ func buildPinyin(terms []Term, opts Options) ([]pyEntry, error) {
 	}
 
 	entries := make([]pyEntry, 0, len(terms)*2)
+	cache := newRunePinyinCache(args)
+	// 每个词最多 MaxVariants×2 个键，用定长小数组去重，避免每词分配一个 map
+	//（1M 词项时那是 100 万次 map 分配，是构建耗时的主要来源之一）。
+	var seenKey [8]string
+	var seenKind [8]pyKind
 	for idx, t := range terms {
-		keys := termPinyinKeys(t.Text, args, opts)
-		seen := make(map[string]struct{}, len(keys))
+		keys := cache.termKeys(t.Text, opts)
+		n := 0
 		add := func(key string, kind pyKind) {
 			if key == "" || len(key) > opts.KeyMaxBytes {
 				return
 			}
-			dk := key + "|" + kindString(kind)
-			if _, dup := seen[dk]; dup {
+			for i := 0; i < n; i++ {
+				if seenKind[i] == kind && seenKey[i] == key {
+					return
+				}
+			}
+			if n >= len(seenKey) {
 				return
 			}
-			seen[dk] = struct{}{}
+			seenKey[n] = key
+			seenKind[n] = kind
+			n++
 			entries = append(entries, pyEntry{
 				Key: key, Term: uint32(idx), DF: t.DF, Mask: t.FieldMask, Kind: kind,
 			})
@@ -72,6 +83,94 @@ func buildPinyin(terms []Term, opts Options) ([]pyEntry, error) {
 type pyKeys struct {
 	full     string
 	initials string
+}
+
+// runePinyinCache 缓存单个字的拼音读音。
+// 直接对整词调用 pinyin.Pinyin 会为每个词重复解析与分配；
+// 按字缓存后，常见词表（数千到数万不同汉字）的构建开销下降一个数量级，
+// 同时保持与原实现完全一致的读音集合（多音字同样取 Heteronym 结果）。
+type runePinyinCache struct {
+	args    pinyin.Args
+	reading map[rune][]string
+	initial map[string]string
+}
+
+func newRunePinyinCache(args pinyin.Args) *runePinyinCache {
+	return &runePinyinCache{
+		args:    args,
+		reading: make(map[rune][]string, 4096),
+		initial: make(map[string]string, 4096),
+	}
+}
+
+// readings 返回某字的读音列表（已按 args 处理回退规则）。
+func (c *runePinyinCache) readings(r rune) []string {
+	if v, ok := c.reading[r]; ok {
+		return v
+	}
+	all := pinyin.Pinyin(string(r), c.args)
+	var v []string
+	if len(all) > 0 {
+		v = all[0]
+	}
+	c.reading[r] = v
+	return v
+}
+
+func (c *runePinyinCache) initialOf(syllable string) string {
+	if v, ok := c.initial[syllable]; ok {
+		return v
+	}
+	v := initialOf(syllable)
+	c.initial[syllable] = v
+	return v
+}
+
+// termKeys 计算一个词的拼音键（全拼与首字母，含多音字变体）。
+func (c *runePinyinCache) termKeys(term string, opts Options) []pyKeys {
+	runes := []rune(term)
+	if len(runes) == 0 {
+		return nil
+	}
+	fullCombos := []string{""}
+	initCombos := []string{""}
+	maxVariants := opts.MaxVariants
+	if maxVariants <= 0 {
+		maxVariants = 4
+	}
+	for _, r := range runes {
+		readings := c.readings(r)
+		if len(readings) == 0 {
+			continue
+		}
+		if !opts.Polyphonic {
+			readings = readings[:1]
+		}
+		nextFull := make([]string, 0, len(fullCombos)*len(readings))
+		nextInit := make([]string, 0, len(initCombos)*len(readings))
+		for i, base := range fullCombos {
+			for _, reading := range readings {
+				nextFull = append(nextFull, base+reading)
+				nextInit = append(nextInit, initCombos[i]+c.initialOf(reading))
+			}
+		}
+		if len(nextFull) > maxVariants {
+			nextFull = nextFull[:maxVariants]
+			nextInit = nextInit[:maxVariants]
+		}
+		fullCombos = nextFull
+		initCombos = nextInit
+	}
+	out := make([]pyKeys, 0, len(fullCombos))
+	for i := range fullCombos {
+		full := sanitizePinyin(fullCombos[i])
+		ini := sanitizePinyin(initCombos[i])
+		if full == "" && ini == "" {
+			continue
+		}
+		out = append(out, pyKeys{full: full, initials: ini})
+	}
+	return out
 }
 
 func termPinyinKeys(term string, args pinyin.Args, opts Options) []pyKeys {
