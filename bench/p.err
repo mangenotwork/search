@@ -1,5 +1,0 @@
-{"time":"2026-12-12T17:38:34.5635813+08:00","level":"WARN","msg":"slow_query","request_id":"2c4407db6b3c50b2","index":"news","q":"民生","page":1,"size":10,"total":3776,"took_ms":269.111}
-{"time":"2026-12-12T17:38:34.5640845+08:00","level":"WARN","msg":"slow_query","request_id":"3dee1a4c56792a2b","index":"news","q":"国安 民生","page":1,"size":10,"total":18578,"took_ms":269.614}
-{"time":"2026-12-12T17:38:34.5640845+08:00","level":"WARN","msg":"slow_query","request_id":"2259416ce02b343c","index":"news","q":"国安 民生","page":1,"size":10,"total":18578,"took_ms":268.484}
-{"time":"2026-12-12T17:38:34.5669005+08:00","level":"WARN","msg":"slow_query","request_id":"50f2a4d1aeacb97b","index":"news","q":"国安","page":1,"size":10,"total":15359,"took_ms":272.944}
-{"time":"2026-12-12T17:38:35.6025028+08:00","level":"WARN","msg":"slow_query","request_id":"437eaeb5964dcb4e","index":"news","q":"国安 民生","page":1,"size":10,"total":18578,"took_ms":50.129}
