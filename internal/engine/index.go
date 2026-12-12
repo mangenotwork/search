@@ -31,7 +31,7 @@ var (
 	ErrIndexNotFound = errors.New("索引不存在")
 )
 
-const memSegmentID uint64 = 0
+const memSegmentID uint64 = 0 // 兼容旧值；实际内存表引用用 memIDBase 以上的 ID
 
 type writeReq struct {
 	kind byte // 'u' upsert / 'd' delete
@@ -72,6 +72,7 @@ type Index struct {
 	fieldByName   map[string]segment.FieldSpec
 	analyzers     map[uint16]analysis.Analyzer
 	defaultFields []uint16
+	fieldSnap     *fieldRegistry
 
 	segments []*segment.SegmentReader
 	segByID  map[uint64]*segment.SegmentReader
@@ -98,7 +99,9 @@ type Index struct {
 	sgBuildAt time.Time
 	sgDirty   atomic.Bool
 
-	merger *merger
+	merger   *merger
+	flushing *memtable // 正在落段的内存表（可为 nil），对查询保持可见
+	nextMem  uint64
 }
 
 // openIndex 读取 manifest、打开段、重建 keymap 并重放 WAL。
@@ -117,8 +120,9 @@ func openIndex(cfg *config.Config, log *slog.Logger, dir string) (*Index, error)
 		fieldByID:   make(map[uint16]segment.FieldSpec, len(m.Fields)),
 		fieldByName: make(map[string]segment.FieldSpec, len(m.Fields)),
 		analyzers:   make(map[uint16]analysis.Analyzer, len(m.Fields)),
+		fieldSnap:   newFieldRegistry(),
 		segByID:     make(map[uint64]*segment.SegmentReader),
-		mem:         newMemtable(),
+		mem:         newMemtable(memIDBase + 1),
 		km:          newKeyMap(),
 		nextVersion: m.NextVersion,
 		nextSegID:   m.NextSegmentID,
@@ -143,6 +147,7 @@ func openIndex(cfg *config.Config, log *slog.Logger, dir string) (*Index, error)
 			}
 		}
 	}
+	ix.refreshFieldRegistryLocked()
 	for _, ms := range m.Segments {
 		p := filepath.Join(dir, "segments", ms.Dir)
 		r, err := segment.OpenSegment(p, cfg.Data.DocstoreCacheBytes)
@@ -238,7 +243,7 @@ func (ix *Index) replayRecord(rec walRecord) error {
 			OrderInt: u.OrderInt, Timestamp: u.Timestamp, Fields: u.Fields,
 		}
 		local := ix.mem.Add(&doc)
-		ix.km.Put(u.Key, keyEntry{Ref: segment.DocRef{SegmentID: memSegmentID, LocalDocID: local}, Version: u.Version})
+		ix.km.Put(u.Key, keyEntry{Ref: segment.DocRef{SegmentID: ix.mem.id, LocalDocID: local}, Version: u.Version})
 		if u.Version >= ix.nextVersion {
 			ix.nextVersion = u.Version + 1
 		}
@@ -267,7 +272,7 @@ func (ix *Index) clearLive(e keyEntry) {
 	if e.Deleted {
 		return
 	}
-	if e.Ref.SegmentID == memSegmentID {
+	if isMemID(e.Ref.SegmentID) {
 		ix.mem.Clear(e.Ref.LocalDocID)
 		return
 	}
@@ -344,7 +349,7 @@ func (ix *Index) applyUpsertLocked(doc *segment.DocInput) error {
 	doc.Version = version
 	local := ix.mem.Add(doc)
 	ix.km.Put(doc.Key, keyEntry{
-		Ref:     segment.DocRef{SegmentID: memSegmentID, LocalDocID: local},
+		Ref:     segment.DocRef{SegmentID: ix.mem.id, LocalDocID: local},
 		Version: version,
 	})
 	return nil
@@ -480,7 +485,7 @@ func (ix *Index) flushLocked() error {
 		return err
 	}
 	ix.wal = newWAL
-	ix.mem = newMemtable()
+	ix.mem = newMemtable(ix.nextMemID())
 	ix.pendingWAL = append(ix.pendingWAL, oldWAL.path)
 	if err := oldWAL.close(); err != nil {
 		ix.log.Warn("关闭旧 WAL 失败", "err", err)
@@ -543,58 +548,40 @@ func (ix *Index) manifestSegments() []manifestSegment {
 	return out
 }
 
-// analyzerFor 惰性创建字段分析器（避免写入进程无谓加载词典）。
-func (ix *Index) analyzerFor(fieldID uint16) (analysis.Analyzer, error) {
-	ix.mu.Lock()
-	defer ix.mu.Unlock()
-	return ix.analyzerForLocked(fieldID)
-}
-
-func (ix *Index) analyzerForLocked(fieldID uint16) (analysis.Analyzer, error) {
-	if a, ok := ix.analyzers[fieldID]; ok && a != nil {
-		return a, nil
-	}
-	spec, ok := ix.fieldByID[fieldID]
-	if !ok || !spec.Index {
-		return nil, fmt.Errorf("字段 %d 不可检索", fieldID)
-	}
-	a, err := analysis.New(spec.Analyzer, ix.cfg.Analyzer.FilterPos)
-	if err != nil {
-		return nil, fmt.Errorf("初始化字段 %s 分析器失败: %w", spec.Name, err)
-	}
-	ix.analyzers[fieldID] = a
-	return a, nil
-}
-
-// resolveFieldsLocked 把字段名解析为 ID 集合；锁由调用方持有。
-func (ix *Index) resolveFieldsLocked(names []string) ([]uint16, error) {
-	if len(names) == 0 {
-		if len(ix.defaultFields) == 0 {
-			return nil, fmt.Errorf("索引没有可检索字段")
-		}
-		return append([]uint16(nil), ix.defaultFields...), nil
-	}
-	out := make([]uint16, 0, len(names))
-	seen := make(map[uint16]struct{})
-	for _, name := range names {
-		spec, ok := ix.fieldByName[name]
-		if !ok || !spec.Index {
-			return nil, fmt.Errorf("未知字段: %s", name)
-		}
-		if _, dup := seen[spec.ID]; dup {
-			continue
-		}
-		seen[spec.ID] = struct{}{}
-		out = append(out, spec.ID)
-	}
-	return out, nil
-}
-
 // reserveSegmentID 预留一个段 ID，避免后台合并与手动合并撞号。
 func (ix *Index) reserveSegmentID() uint64 {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	return ix.reserveSegmentIDLocked()
+}
+
+// nextMemID 分配新的内存表 ID。
+func (ix *Index) nextMemID() uint64 {
+	ix.nextMem++
+	return memIDBase + ix.nextMem
+}
+
+// memtableByID 按 ID 查找内存表（含正在落段的那张）。
+func (ix *Index) memtableByID(id uint64) *memtable {
+	if ix.mem != nil && ix.mem.id == id {
+		return ix.mem
+	}
+	if ix.flushing != nil && ix.flushing.id == id {
+		return ix.flushing
+	}
+	return nil
+}
+
+// allMemtables 返回对查询可见的内存表（当前 + 落段中）。
+func (ix *Index) allMemtables() []*memtable {
+	out := make([]*memtable, 0, 2)
+	if ix.flushing != nil {
+		out = append(out, ix.flushing)
+	}
+	if ix.mem != nil {
+		out = append(out, ix.mem)
+	}
+	return out
 }
 
 // GetDoc 按 key 读取 stored 文档。
@@ -605,7 +592,7 @@ func (ix *Index) GetDoc(key string) (*segment.StoredDoc, error) {
 	if !ok || e.Deleted {
 		return nil, ErrDocNotFound
 	}
-	if e.Ref.SegmentID == memSegmentID {
+	if isMemID(e.Ref.SegmentID) {
 		doc, ok := ix.mem.Doc(e.Ref.LocalDocID)
 		if !ok || !ix.mem.Live(e.Ref.LocalDocID) {
 			return nil, ErrDocNotFound

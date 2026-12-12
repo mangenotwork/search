@@ -36,14 +36,18 @@ func (ix *Index) TermPositions(key string, terms []string, fieldNames []string) 
 	}
 
 	var byFieldLocal func(fieldID uint16, term string) ([]positionLike, bool, error)
-	if e.Ref.SegmentID == memSegmentID {
+	if isMemID(e.Ref.SegmentID) {
+		mem := ix.memtableByID(e.Ref.SegmentID)
+		if mem == nil {
+			return nil, ErrDocNotFound
+		}
 		byFieldLocal = func(fieldID uint16, term string) ([]positionLike, bool, error) {
-			entries, ok := ix.mem.PostingList(term, fieldID)
+			entries, ok := mem.PostingList(term, fieldID)
 			if !ok {
 				return nil, false, nil
 			}
 			for _, entry := range entries {
-				if entry.LocalDocID != e.Ref.LocalDocID || !ix.mem.Live(entry.LocalDocID) {
+				if entry.LocalDocID != e.Ref.LocalDocID || !mem.Live(entry.LocalDocID) {
 					continue
 				}
 				out := make([]positionLike, 0, len(entry.Positions))

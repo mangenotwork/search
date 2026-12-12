@@ -146,8 +146,14 @@ func (ix *Index) UpsertDocument(doc Document) (string, error) {
 		ix.mu.Unlock()
 		return "", err
 	}
-	input, err := ix.buildDocInputLocked(&doc)
+	// 只读快照：字段表与已有分析器，随后在锁外完成分词。
+	fieldByName := make(map[string]segment.FieldSpec, len(ix.fieldByName))
+	for name, spec := range ix.fieldByName {
+		fieldByName[name] = spec
+	}
 	ix.mu.Unlock()
+
+	input, err := ix.buildDocInput(&doc, fieldByName)
 	if err != nil {
 		return "", err
 	}
@@ -203,6 +209,7 @@ func (ix *Index) ensureFieldsLocked(values map[string][]string) error {
 	}
 	if added {
 		ix.manifest.Fields = append([]segment.FieldSpec(nil), ix.fields...)
+		ix.refreshFieldRegistryLocked()
 		if err := writeManifest(ix.dir, ix.manifest); err != nil {
 			return err
 		}
@@ -223,7 +230,8 @@ func nextFieldID(fields []segment.FieldSpec) uint16 {
 	return max + 1
 }
 
-func (ix *Index) buildDocInputLocked(doc *Document) (*segment.DocInput, error) {
+// buildDocInput 在锁外把原始字段转换成写入结构（分词开销不占用写锁）。
+func (ix *Index) buildDocInput(doc *Document, fieldByName map[string]segment.FieldSpec) (*segment.DocInput, error) {
 	input := &segment.DocInput{
 		Key: doc.Key, URL: doc.URL, OrderInt: doc.OrderInt, Timestamp: doc.Timestamp,
 	}
@@ -233,9 +241,10 @@ func (ix *Index) buildDocInputLocked(doc *Document) (*segment.DocInput, error) {
 	}
 	sort.Strings(names)
 
+	// 分析器按字段缓存于 fieldSnap，写入路径无锁复用。
 	var totalBytes int
 	for _, name := range names {
-		spec, ok := ix.fieldByName[name]
+		spec, ok := fieldByName[name]
 		if !ok {
 			return nil, fmt.Errorf("%w: 未知字段 %q", ErrInvalidArgument, name)
 		}
@@ -254,7 +263,7 @@ func (ix *Index) buildDocInputLocked(doc *Document) (*segment.DocInput, error) {
 		}
 		field := segment.FieldInput{FieldID: spec.ID, Values: vals}
 		if spec.Index {
-			a, err := ix.analyzerForLocked(spec.ID)
+			a, err := ix.analyzerFor(spec.ID)
 			if err != nil {
 				return nil, err
 			}

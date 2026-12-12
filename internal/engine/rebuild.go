@@ -54,7 +54,7 @@ func (ix *Index) Rebuild() error {
 	inputs := make([]segment.DocInput, 0, len(docs))
 	for i := range docs {
 		doc := &docs[i]
-		input, err := ix.buildDocInputLocked(doc)
+		input, err := ix.buildDocInput(doc, ix.fieldByName)
 		if err != nil {
 			return err
 		}

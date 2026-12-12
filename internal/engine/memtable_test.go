@@ -22,7 +22,7 @@ func testDoc(key, title string) segment.DocInput {
 }
 
 func TestMemtable(t *testing.T) {
-	m := newMemtable()
+	m := newMemtable(memIDBase + 1)
 	d1 := testDoc("a", "标题甲")
 	d2 := testDoc("b", "标题乙")
 	l1 := m.Add(&d1)

@@ -21,8 +21,15 @@ type memShard struct {
 	terms map[string]map[uint16][]memPosting
 }
 
+// memIDBase 是内存表引用 ID 的起点（远大于段 ID，便于区分）。
+const memIDBase uint64 = 1 << 62
+
+// isMemID 判断引用是否指向内存表。
+func isMemID(id uint64) bool { return id >= memIDBase }
+
 // memtable 是写入即可见的内存倒排 + 文档缓冲。
 type memtable struct {
+	id     uint64
 	shards [memShardCount]memShard
 
 	docsMu     sync.RWMutex
@@ -34,8 +41,9 @@ type memtable struct {
 	docBytes   int64
 }
 
-func newMemtable() *memtable {
+func newMemtable(id uint64) *memtable {
 	m := &memtable{
+		id:         id,
 		fieldTotal: make(map[uint16]uint64),
 		fieldDocs:  make(map[uint16]uint32),
 	}
