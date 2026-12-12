@@ -29,6 +29,8 @@ var (
 	ErrAlreadyExists = errors.New("已存在")
 	// ErrIndexNotFound 表示索引不存在。
 	ErrIndexNotFound = errors.New("索引不存在")
+	// ErrConflict 表示并发操作冲突（如重建期间段被替换），调用方可重试。
+	ErrConflict = errors.New("并发冲突")
 )
 
 const memSegmentID uint64 = 0 // 兼容旧值；实际内存表引用用 memIDBase 以上的 ID
@@ -99,9 +101,10 @@ type Index struct {
 	sgBuildAt time.Time
 	sgDirty   atomic.Bool
 
-	merger   *merger
-	flushing *memtable // 正在落段的内存表（可为 nil），对查询保持可见
-	nextMem  uint64
+	merger     *merger
+	flushing   *memtable // 正在落段的内存表（可为 nil），对查询保持可见
+	nextMem    uint64
+	rebuilding atomic.Bool // 重建进行中：暂停后台合并，避免源段被换掉
 }
 
 // openIndex 读取 manifest、打开段、重建 keymap 并重放 WAL。

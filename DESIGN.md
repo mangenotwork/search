@@ -598,10 +598,8 @@ flush 期间写入继续进新 memtable，不阻塞（只多占内存；有 back
 阶段 B：逐段打分（与 Lucene 的 per-segment scorer 同构）
   for each segment（含 memtable 临时段）:
      rel 数组大小 = 段 maxDoc（池化复用）
-     Σdf_seg < 50k              → DAAT 累加
-     Σdf_seg ≥ 50k 且业务权重=0 → block-max WAND（段内独立阈值 θ）
-        块上界 = ub(t,f) 的块级版本（用块头 maxTF 替换 term maxTF）
-        块上界 < θ → 整块跳过（skip.dat 定位下一块）
+     v1 实现：DAAT 单遍累加（全局位图同时记录命中）
+       block-max WAND 见下方「实现状态」
      累加：rel[local] += idf(t) * w_f * tfScore(tf, norms[f][local], avgLen_f)
      live[seg][local]==0 跳过；每 256 条检查 ctx.Done()
      段内 top candidate_pool 并入全局堆
@@ -610,8 +608,13 @@ flush 期间写入继续进新 memtable，不阻塞（只多占内存；有 back
 ```
 
 - `rel` 数组按**段**池化：单段 ≤20 万 × 4 B ≈ 0.8 MB，远小于原先全局 4 MB；并发上限控制总量。
-- **total 仍精确**：阶段 A 逐段统计并集后求和，不依赖 WAND 是否跳过块（满足 FR-4.6）。
-- **WAND 与业务分**：`order_weight`/`time_weight` 非 0 时，块上界必须叠加全库最大业务分才安全；v1 直接用 DAAT。默认权重为 0，因此默认路径享受 WAND。
+- **total 精确**：位图并集天然精确，不受任何剪枝影响（满足 FR-4.6）。
+- **实现状态（v1）**：block-max WAND **未实现**（T3.8 延期）。原因：
+  v1 的执行路径是「全局位图 + 分数数组 + 受限 top-K 堆」——精确 total 要求扫全部 posting，
+  而位图正是由这次扫描填充的，因此 WAND 能省的只有每次 posting 的 BM25 计算，
+  收益远小于其正确性风险（阈值 θ 与业务权重叠加的上界处理）。
+  实测 1M 文档单常见词 P99 为 18.6 ms，已满足 NFR-3；WAND 的收益区间在 10M+ 或超长倒排，
+  留作 v1.1（与多级跳表一起做）。
 - **norms 读取**：段级常驻数组，`O(1)`，无随机 IO。
 - **跨段无需去重**：upsert 时旧 ref 的 live 位已清零，同一 key 在任意时刻最多一个 live 文档。
 - 多词累加即「分数合并」，不是旧实现的「首词优先拼接」。
@@ -682,9 +685,9 @@ candidate_pool = max(2000, (page·size)·4)
 |---|---|---|
 | 块打包 postings（FOR） | ✅ 已实现 | §5.4；比逐条 varint 省 30–40% |
 | block skip + impacts | ✅ 已实现 | 块头 `maxTF` + `skip.dat` 块索引 |
-| block-max WAND | ✅ 已实现 | 默认业务权重为 0 时启用；非 0 时退回 DAAT 保正确性 |
-| 精确 total | ✅ 已实现 | 阶段 A 单独统计并集，不被 WAND 跳过影响 |
-| 提前终止 | ✅ 已实现 | WAND 的阈值剪枝即提前终止 |
+| block-max WAND | ⏳ 未实现（T3.8） | v1 用「全局位图 + 分数数组 + top-K 堆」替代；实测已达标（1M 单常见词 P99 18.6ms），WAND 的收益主要在 10M+ 或超长倒排 |
+| 精确 total | ✅ 已实现 | 位图并集统计，天然精确 |
+| 提前终止 | ✅ 已实现 | 候选池满后阈值剪枝 + 查询超时/取消检查 |
 | 多级跳表（multi-level skip） | ⏳ v1.1 | 10M+ 或超长倒排再上；1M 单级块 skip 足够 |
 | PFOR / 更优压缩 | ⏳ v1.1 | 当前 FOR 已满足体积与解码速度 |
 | term vectors（带 offset 的按文档词表） | ⏳ v1.1 | 加速 B（§9.3）与免重分析高亮；默认关闭（体积换速度） |

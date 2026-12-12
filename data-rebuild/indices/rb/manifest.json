@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "name": "rb",
+  "dynamic": true,
+  "default_fields": [
+    "title"
+  ],
+  "fields": [
+    {
+      "id": 1,
+      "name": "title",
+      "index": true,
+      "store": true,
+      "positions": true,
+      "weight": 3,
+      "analyzer": "en",
+      "multi_value": true,
+      "position_gap": 100
+    },
+    {
+      "id": 2,
+      "name": "author",
+      "index": true,
+      "store": true,
+      "positions": true,
+      "weight": 1,
+      "analyzer": "zh",
+      "multi_value": true,
+      "position_gap": 100
+    },
+    {
+      "id": 3,
+      "name": "content",
+      "index": true,
+      "store": true,
+      "positions": true,
+      "weight": 1,
+      "analyzer": "zh",
+      "multi_value": true,
+      "position_gap": 100
+    },
+    {
+      "id": 4,
+      "name": "tags",
+      "index": true,
+      "store": true,
+      "positions": true,
+      "weight": 1,
+      "analyzer": "zh",
+      "multi_value": true,
+      "position_gap": 100
+    }
+  ],
+  "settings": {
+    "k1": 1.2,
+    "b": 0.75,
+    "order_weight": 0,
+    "time_weight": 0,
+    "time_half_life_days": 30,
+    "order_max": 1
+  },
+  "next_segment_id": 14,
+  "next_version": 20001,
+  "segments": [
+    {
+      "id": 13,
+      "dir": "seg_000013",
+      "base": 0,
+      "max_doc": 20000,
+      "live_docs": 20000
+    }
+  ],
+  "updated_at": 1797080868
+}

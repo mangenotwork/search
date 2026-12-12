@@ -89,10 +89,17 @@ func (m *merger) LastError() error {
 // run 执行一次合并；返回是否还需要继续合并。
 func (m *merger) run() (bool, error) {
 	ix := m.ix
+	if ix.rebuilding.Load() {
+		return false, nil
+	}
 
 	// 阶段 1（短写锁）：快照选段信息并预留段 ID。
 	ix.mu.Lock()
 	if ix.closed {
+		ix.mu.Unlock()
+		return false, nil
+	}
+	if ix.rebuilding.Load() {
 		ix.mu.Unlock()
 		return false, nil
 	}

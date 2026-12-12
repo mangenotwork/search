@@ -1,0 +1,14 @@
+﻿server:
+  addr: "127.0.0.1:18888"
+  query_timeout: 10s
+data:
+  path: "./data-rebuild"
+  segment_docs: 2000
+  merge_factor: 4
+log:
+  level: warn
+  access_log: false
+suggest:
+  enabled: false
+search:
+  warmup_terms: 0
