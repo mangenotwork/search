@@ -374,3 +374,54 @@ T8.x（可在 M6/M7 期间并行）
 - 2026-12-12：**文档一致性修正**：DESIGN §8.2/§19 原先声称「block-max WAND 已实现」与实际不符，已改为「未实现（T3.8）并用位图+分数数组替代，附实测与延期理由」；T3.8 标 `[~]` 延期，T6.5 标 `[x]`；P2 中「静态 token 鉴权」「限流」已勾选。
 
 - 2026-12-12：**T3B.6 联想数据补齐（1M 词项）**：构建 **1.65s** ≤2s（trie 484ms + 拼音 1.163s）、内存 **~310MB** ≤384MB、延迟 P99 词项 0.55ms / 全拼 0.51ms / 首字母 3.05ms / ASCII 4.10ms，均 ≤10ms。优化点：拼音按字缓存 + 去掉每词 map 去重，构建 3.3s→1.65s。数据见 `bench/RESULTS.md` §4.3。
+
+---
+
+## 验收对照（v1.0）
+
+### 功能验收 16 项（REQUIREMENTS §8.1）
+
+| # | 验收点 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 建索引→写→搜，key 结果正确 | ✅ | `TestIndexLifecycleAndDocs`、`TestSearchGolden`（golden 快照 7 类查询） |
+| 2 | 同 key 改标题，旧词不可见 | ✅ | `TestSearchReadYourWritesFlushAndDelete`、`TestIndexWriteDeleteFlushReopen` |
+| 3 | 删除：立刻搜不到、GET 404、B 端点空 | ✅ | `TestSearchReadYourWritesFlushAndDelete`、`TestIndexLifecycleAndDocs` |
+| 4 | 多词分数 = 单词之和 | ✅ | `TestSearchBM25Exact`（手算误差 <1e-9）、`TestSearchSingleTermAndWeights` |
+| 5 | 翻页不重不漏，total 与重建一致 | ✅ | `TestSearchPagination`、`TestRebuildConsistency` |
+| 6 | positions 切片等于查询词（中英 emoji） | ✅ | `TestSearchHighlightAndPositions`、`TestZHAnalyzerEmojiAndPunct`、`TestRenderEmoji` |
+| 7 | 高亮 `<em>` 正确且 HTML 转义 | ✅ | `TestSearchHighlightEscapesHTML`、`TestRenderEscapesHTML` |
+| 8 | 业务分升降序；w_order=0 与纯相关性一致 | ✅ | `TestSearchBusinessWeightFlips`、`TestSearchTimeWeight` |
+| 9 | 重启后数据/schema/动态字段恢复 | ✅ | `TestIndexWriteDeleteFlushReopen`、`TestDynamicFieldRegistration`、`TestRecoveryFromWAL` |
+| 10 | kill -9 后无损坏段且写入可查 | ✅ | `TestCrashRecovery`（子进程注入）、`TestWALCorrupt`/`TestWALTruncated` |
+| 11 | 词项联想按 df 降序、空前缀空数组、P99≤10ms、5s 新鲜度 | ✅ | `TestEngineSuggestTermAndPinyin`、`TestEngineSuggestStale`、`TestEngineSuggestDirtyRefresh`、RESULTS §4.3 |
+| 12 | 拼音/首字母命中、混排、多音主读音、P99≤10ms | ✅ | `TestPinyin`、`TestSuggestLatency1M` |
+| 13 | fields 聚合与过滤、matched_by 准确 | ✅ | `TestEngineSuggestFieldFilter`、`TestFieldFilter` |
+| 14 | 联想 top-N == 暴力过滤+df 排序 | ✅ | `TestTrieMatchesBruteForce`、`TestFallbackMode` |
+| 15 | 多值字段：全部入索引、按值高亮、短语不跨值 | ✅ | `TestRenderMultiValue`、`TestPositionsValueSwitch`、`TestPositionsJumpValue` |
+| 16 | 段局部 docId：多轮合并后结果/位置/total 一致 | ✅ | `TestMergeAllPreservesSearchAndPositions`、`TestRandomOpsMatchRebuild` |
+
+### NFR 对照（1M 实测数据见 `bench/RESULTS.md`）
+
+| NFR | 门槛 | 实测/证据 | 结论 |
+|---|---|---|---|
+| 1 规模 | 1M 文档 | 1M 写入成功、12 段收敛 4 段 | ✅ |
+| 2 索引体积 | ≤2× 原文 | 438.9MB 原文 → 478MB 索引（**1.09×**） | ✅ |
+| 3 查询延迟 | 单常见词 P99≤20ms；3 词 P99≤50ms | **18.58ms** / **24.86ms**（HTTP，1M） | ✅ |
+| 4 写入吞吐 | ≥1000 docs/s | **2952 docs/s**（HTTP 1M）；100k 3371–4467 | ✅ |
+| 5 内存 | RSS ≤2GB | 索引常驻 **265MB**；压测中 894–1082MB | ✅ |
+| 6 冷启动 | ≤10s | 索引打开 ~1s + 词典 1s；首查 **20.7ms** | ✅ |
+| 7 崩溃恢复 | ≤30s 可服务且不丢 | `TestCrashRecovery`、WAL 损坏/截断用例 | ✅ |
+| 8 可移植 | Win/Linux 构建、无 CGO | `.github/workflows/ci.yml` 双平台；本地 Windows 全绿 | ✅ |
+| 9 依赖 | ≤5 直接依赖 | **3 个**（gse、go-pinyin、yaml.v3） | ✅ |
+| 10 可测试 | 覆盖率 ≥70% | 全部包 **74%–100%**（最低 engine 74.1%） | ✅ |
+| 11 并发 | 16 并发、无数据竞争 | 默认 16；`-race` 在 Linux CI 执行 | ✅（本地 Windows 无 cgo） |
+| 12 可观测 | request_id/took/命中数、慢查询阈值可配 | `log.slow_query_ms`；`/stats` 含 memory | ✅ |
+| 13 联想延迟 | P99 ≤10ms | 词项 **0.55ms**、全拼 **0.51ms**、首字母 3.05ms、ASCII 4.10ms | ✅ |
+| 14 联想内存 | ≤384MB | **~310MB**（1M 词项，含拼音） | ✅ |
+| 15 联想新鲜度 | 写入 ≤5s 可见 | `refresh_interval=5s` + `TestEngineSuggestDirtyRefresh` | ✅ |
+| 16 拼音构建 | ≤2s | **1.65s**（trie 484ms + 拼音 1.163s） | ✅ |
+| 17 多值成本 | 线性增长 | 按值数线性；`position_gap` 生效 | ✅ |
+| 18 合并稳定性 | 合并前后一致 | `TestMergeAllPreservesSearchAndPositions` | ✅ |
+
+> 唯一未达标/未实现的核心算法项：**T3.8 block-max WAND**（v1 用位图+分数数组替代，实测已满足 NFR-3；延期理由见 DESIGN §8.2）。
+
