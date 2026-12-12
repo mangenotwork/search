@@ -1,0 +1,47 @@
+# searchd 配置（v1.0）
+# 环境变量覆盖：SEARCHD_ + 路径，例如 SEARCHD_SERVER_ADDR、SEARCHD_DATA_PATH
+# 所有字段均有默认值，缺省项使用内置默认。
+
+server:
+  addr: "0.0.0.0:18888"
+  read_timeout: 30s
+  write_timeout: 30s
+  query_timeout: 5s
+  max_body_bytes: 33554432      # 32MB
+  pprof:
+    enabled: false
+    addr: "127.0.0.1:6060"
+  token: ""                     # 非空则开启 Bearer 鉴权（P2）
+
+data:
+  path: "./data"
+  sync: interval                # always | interval | never
+  memtable_bytes: 100663296     # 96MB
+  segment_docs: 100000
+  merge_factor: 8
+  docstore_cache_bytes: 67108864 # 64MB
+
+search:
+  concurrency: 16
+  candidate_pool: 2000
+
+suggest:
+  enabled: true
+  refresh_interval: 5s          # 0 = 每次写入同步重建（慢，但即时）
+  max_size: 50
+  default_size: 10
+  max_visit_nodes: 200000
+  memory_bytes: 402653184       # 384MB（trie + 拼音）
+  empty_query_top: true
+  pinyin: true
+  pinyin_polyphonic: false
+  pinyin_max_variants: 4
+  pinyin_key_max_bytes: 64
+
+log:
+  level: info                   # debug | info | warn | error
+
+analyzer:
+  dict: ""
+  stopwords: ""
+  filter_pos: ["w", "u", "uj", "y", "a", "e", "d"]

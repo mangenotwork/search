@@ -1,0 +1,12 @@
+﻿server:
+  addr: "127.0.0.1:18895"
+  query_timeout: 5s
+data:
+  path: "./bench/data100k"
+  sync: interval
+  segment_docs: 50000
+  merge_factor: 8
+log:
+  level: warn
+suggest:
+  enabled: false

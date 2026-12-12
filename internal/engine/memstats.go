@@ -1,0 +1,47 @@
+package engine
+
+import (
+	"runtime"
+	"runtime/debug"
+)
+
+// MemStats 暴露进程内存概况，便于压测时定位增长来源。
+type MemStats struct {
+	HeapAllocMB  float64 `json:"heap_alloc_mb"`
+	HeapInuseMB  float64 `json:"heap_inuse_mb"`
+	HeapSysMB    float64 `json:"heap_sys_mb"`
+	StackMB      float64 `json:"stack_mb"`
+	AllocMB      float64 `json:"alloc_mb"`
+	TotalAllocMB float64 `json:"total_alloc_mb"`
+	SysMB        float64 `json:"sys_mb"`
+	NumGC        uint32  `json:"num_gc"`
+	Goroutines   int     `json:"goroutines"`
+	NextGC       float64 `json:"next_gc_mb"`
+}
+
+func readMemStats() MemStats {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	const mb = 1024 * 1024
+	return MemStats{
+		HeapAllocMB:  float64(ms.HeapAlloc) / mb,
+		HeapInuseMB:  float64(ms.HeapInuse) / mb,
+		HeapSysMB:    float64(ms.HeapSys) / mb,
+		StackMB:      float64(ms.StackSys) / mb,
+		AllocMB:      float64(ms.Alloc) / mb,
+		TotalAllocMB: float64(ms.TotalAlloc) / mb,
+		SysMB:        float64(ms.Sys) / mb,
+		NumGC:        ms.NumGC,
+		Goroutines:   runtime.NumGoroutine(),
+		NextGC:       float64(ms.NextGC) / mb,
+	}
+}
+
+// MemoryStats 返回当前内存统计。
+func (e *Engine) MemoryStats() MemStats { return readMemStats() }
+
+// FreeOSMemory 触发一次 GC 并把空闲内存归还操作系统（运维/测试用）。
+func (e *Engine) FreeOSMemory() {
+	runtime.GC()
+	debug.FreeOSMemory()
+}

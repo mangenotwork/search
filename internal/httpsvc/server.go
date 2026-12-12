@@ -1,0 +1,91 @@
+package httpsvc
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/mangenotwork/search/internal/config"
+	"github.com/mangenotwork/search/internal/engine"
+)
+
+// Server 是 HTTP 服务装配层。
+type Server struct {
+	cfg     *config.Config
+	engine  *engine.Engine
+	log     *slog.Logger
+	mux     *http.ServeMux
+	handler http.Handler
+	srv     *http.Server
+}
+
+// New 构建路由与中间件。
+func New(cfg *config.Config, eng *engine.Engine, log *slog.Logger) *Server {
+	s := &Server{cfg: cfg, engine: eng, log: log, mux: http.NewServeMux()}
+	s.routes()
+	s.handler = chain(s.mux,
+		recoverMiddleware(log),
+		requestIDMiddleware,
+		bodyLimitMiddleware(cfg.Server.MaxBodyBytes),
+		accessLogMiddleware(log),
+	)
+	return s
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.mux.HandleFunc("GET /", s.handleRoot)
+
+	s.mux.HandleFunc("GET /v1/indices", s.handleIndexList)
+	s.mux.HandleFunc("PUT /v1/indices/{name}", s.handleIndexCreate)
+	s.mux.HandleFunc("GET /v1/indices/{name}", s.handleIndexGet)
+	s.mux.HandleFunc("DELETE /v1/indices/{name}", s.handleIndexDelete)
+	s.mux.HandleFunc("GET /v1/indices/{name}/stats", s.handleStats)
+
+	s.mux.HandleFunc("PUT /v1/indices/{name}/docs/{key}", s.handleDocUpsert)
+	s.mux.HandleFunc("GET /v1/indices/{name}/docs/{key}", s.handleDocGet)
+	s.mux.HandleFunc("DELETE /v1/indices/{name}/docs/{key}", s.handleDocDelete)
+	s.mux.HandleFunc("POST /v1/indices/{name}/docs/bulk", s.handleBulk)
+	s.mux.HandleFunc("GET /v1/indices/{name}/docs/{key}/terms", s.handleDocTerms)
+
+	s.mux.HandleFunc("GET /v1/indices/{name}/search", s.handleSearch)
+	s.mux.HandleFunc("GET /v1/indices/{name}/suggest", s.handleSuggest)
+	s.mux.HandleFunc("POST /v1/indices/{name}/suggest/reload", s.handleSuggestReload)
+	s.mux.HandleFunc("POST /v1/indices/{name}/rebuild", s.handleRebuild)
+}
+
+// Handler 返回带中间件的 handler（便于测试）。
+func (s *Server) Handler() http.Handler { return s.handler }
+
+// ListenAndServe 启动 HTTP 服务。
+func (s *Server) ListenAndServe() error {
+	s.srv = &http.Server{
+		Addr:              s.cfg.Server.Addr,
+		Handler:           s.handler,
+		ReadTimeout:       s.cfg.Server.ReadTimeout.Std(),
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      s.cfg.Server.WriteTimeout.Std(),
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	ln, err := net.Listen("tcp", s.cfg.Server.Addr)
+	if err != nil {
+		return err
+	}
+	return s.srv.Serve(ln)
+}
+
+// Shutdown 优雅关闭。
+func (s *Server) Shutdown(ctx context.Context) error {
+	if s.srv == nil {
+		return nil
+	}
+	err := s.srv.Shutdown(ctx)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}

@@ -1,0 +1,13 @@
+﻿server:
+  addr: "127.0.0.1:18899"
+  query_timeout: 5s
+data:
+  path: "./bench/data-100k"
+  sync: interval
+  segment_docs: 25000
+  merge_factor: 4
+  docstore_cache_bytes: 33554432
+log:
+  level: warn
+suggest:
+  enabled: false

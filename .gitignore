@@ -1,0 +1,22 @@
+# 构建产物
+searchd
+searchd.exe
+*.exe
+
+# 运行期数据
+/data/
+/tmp-smoke-data/
+
+# 压测数据（体积大，不入库；用 cmd/datagen 重新生成）
+/bench/*.ndjson
+/bench/data*/
+/bench/*.log
+/bench/searchd.exe
+
+# 冒烟测试临时文件
+smoke.err
+smoke.out
+smoke-config.yaml
+
+# IDE
+/.idea/
