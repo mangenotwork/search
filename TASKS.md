@@ -1,4 +1,4 @@
-# 倒排搜索服务 — 执行任务清单（TODO）
+﻿# 倒排搜索服务 — 执行任务清单（TODO）
 
 - 版本：v1.0 计划（2026-12-12）
 - 上游：[REQUIREMENTS.md](REQUIREMENTS.md) / [DESIGN.md](DESIGN.md)
@@ -17,7 +17,7 @@
 - 2026-12-12：**M7 优化轮**：写入路径分词移出写锁 + 分析器按字段缓存 + 无锁字段快照（修掉 60s 级写入卡顿与动态字段写入失败）；内存统计接入 `/stats`。100k 复测：写入 **3,371 docs/s**、混合查询 c=4 P99 **23.8 ms**、RSS **840 MB**。1M 仍未跑通（RSS 峰值 4.7 GB，已中止并记录原因）。
 - 2026-12-12：**M8 完成**（T8.1–T8.6）：慢查询日志（`log.slow_query_ms`）+ 可选访问日志、pprof 独立端口、`searchd snapshot/restore`（含 verify 演练通过）、Dockerfile + 容器配置、README（5 分钟上手 + 完整 API 参考 + 已知限制）、`scripts/build.sh` 三平台交叉编译、ldflags 版本注入。合并内存上限 `merge_max_docs` 落地（500k 实测 heap 1.06GB / 4 段）。
 - 2026-12-12：**内存定位与 1M 验证**：堆剖面显示「存活堆」很小（1M 仅 **387MB**，其中 gse 词典 192MB 固定），此前 4.7GB 是「合并无文档上限 + 默认 GOGC=100」；已加 `data.merge_max_docs` 与 `runtime.gc_percent/memory_limit_mb/free_os_memory_seconds`，docstore 复用 gzip writer。**1M 写入/落段/合并跑通（4 段）**，内存满足 NFR-5；1M 搜索延迟因测试语料仅 8 词（df≈100%）测得 127ms，属病态分布，真实分布待用 1M 语料复测。
-- 下一步：1M 真实语料搜索延迟复测（含 WAND/阈值剪枝）；其余为 P2（鉴权、限流、前缀查询、search_after、管理界面）。
+- 2026-12-12：**1M 延迟实测跑通**（修正测量方法：先建索引再单测查询）。紧凑 keymap/keys/docstore 缓存后，1M 常驻 RSS 从 1.9 GB 降到 **265 MB**；进程内单常见词 **15.96 ms**、多词 19.51 ms；HTTP c=1 P99 **25.8 ms**、c=4 P99 **39.4 ms**（3 词门槛 50 ms 达标，单常见词 20 ms 略超）。
 
 ---
 

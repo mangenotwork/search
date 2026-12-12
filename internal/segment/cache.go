@@ -18,9 +18,9 @@ type blockCache struct {
 }
 
 type cacheItem struct {
-	idx  int
-	docs []StoredDoc
-	size int64
+	idx   int
+	entry *blockEntry
+	size  int64
 }
 
 func newBlockCache(capacity int64) *blockCache {
@@ -34,7 +34,7 @@ func newBlockCache(capacity int64) *blockCache {
 	}
 }
 
-func (c *blockCache) get(idx int) ([]StoredDoc, bool) {
+func (c *blockCache) get(idx int) (*blockEntry, bool) {
 	if c == nil {
 		return nil, false
 	}
@@ -47,7 +47,7 @@ func (c *blockCache) get(idx int) ([]StoredDoc, bool) {
 	}
 	c.hits.Add(1)
 	c.lru.MoveToFront(el)
-	return el.Value.(*cacheItem).docs, true
+	return el.Value.(*cacheItem).entry, true
 }
 
 // Stats 返回缓存命中/未命中次数。
@@ -58,7 +58,7 @@ func (c *blockCache) Stats() (hits, misses uint64) {
 	return c.hits.Load(), c.misses.Load()
 }
 
-func (c *blockCache) put(idx int, docs []StoredDoc, size int64) {
+func (c *blockCache) put(idx int, entry *blockEntry, size int64) {
 	if c == nil || size <= 0 || size > c.capacity {
 		return
 	}
@@ -68,10 +68,10 @@ func (c *blockCache) put(idx int, docs []StoredDoc, size int64) {
 		c.lru.MoveToFront(el)
 		item := el.Value.(*cacheItem)
 		c.used += size - item.size
-		item.docs = docs
+		item.entry = entry
 		item.size = size
 	} else {
-		el := c.lru.PushFront(&cacheItem{idx: idx, docs: docs, size: size})
+		el := c.lru.PushFront(&cacheItem{idx: idx, entry: entry, size: size})
 		c.items[idx] = el
 		c.used += size
 	}

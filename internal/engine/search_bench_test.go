@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -48,9 +49,20 @@ func benchIndex(b *testing.B, docs int) (*Index, func()) {
 	}
 
 	cfg := config.Default()
-	base, err := os.MkdirTemp("", "searchd-bench-*")
-	if err != nil {
-		b.Fatalf("创建临时目录失败: %v", err)
+	var base string
+	if dir := os.Getenv("SEARCHD_BENCH_BUILD_DIR"); dir != "" {
+		// 把索引建到固定目录，便于随后用 SEARCHD_BENCH_DIR 复用并单独取查询剖面。
+		base = dir
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			b.Fatalf("创建目录失败: %v", err)
+		}
+		_ = os.RemoveAll(filepath.Join(base, "indices", "bench"))
+	} else {
+		var err error
+		base, err = os.MkdirTemp("", "searchd-bench-*")
+		if err != nil {
+			b.Fatalf("创建临时目录失败: %v", err)
+		}
 	}
 	cfg.Data.Path = base
 	cfg.Data.Sync = "never"
@@ -112,9 +124,10 @@ func benchIndex(b *testing.B, docs int) (*Index, func()) {
 		b.Fatal(err)
 	}
 	ix.WaitMerge()
+	keepDir := os.Getenv("SEARCHD_BENCH_BUILD_DIR") != ""
 	return ix, func() {
 		_ = eng.Close()
-		if base != "" {
+		if !keepDir && base != "" {
 			_ = os.RemoveAll(base)
 		}
 	}

@@ -220,20 +220,32 @@ func (r *DocStoreReader) Get(localDocID uint32) (*StoredDoc, error) {
 		return nil, fmt.Errorf("找不到 localDocId %d 所在块", localDocID)
 	}
 	block := r.blocks[bi]
-	docs, err := r.loadBlock(bi, block)
+	entry, err := r.loadBlock(bi, block)
 	if err != nil {
 		return nil, err
 	}
 	idx := int(localDocID - block.Start)
-	if idx >= len(docs) {
-		return nil, fmt.Errorf("块内下标越界: %d >= %d", idx, len(docs))
+	if idx >= len(entry.starts) {
+		return nil, fmt.Errorf("块内下标越界: %d >= %d", idx, len(entry.starts))
 	}
-	return &docs[idx], nil
+	var doc StoredDoc
+	if err := json.Unmarshal(entry.raw[entry.starts[idx]:entry.ends[idx]], &doc); err != nil {
+		return nil, fmt.Errorf("解析文档块 %d 第 %d 篇失败: %w", bi, idx, err)
+	}
+	return &doc, nil
 }
 
-func (r *DocStoreReader) loadBlock(bi int, block docBlockIndex) ([]StoredDoc, error) {
-	if docs, ok := r.cache.get(bi); ok {
-		return docs, nil
+// blockEntry 是缓存里的块：只保存原始 JSON 字节与每篇文档的起止偏移。
+// 不缓存解析后的 StoredDoc（其 map/切片是指针大户，1M 语料下显著拖慢 GC）。
+type blockEntry struct {
+	raw    []byte
+	starts []int32
+	ends   []int32
+}
+
+func (r *DocStoreReader) loadBlock(bi int, block docBlockIndex) (*blockEntry, error) {
+	if entry, ok := r.cache.get(bi); ok {
+		return entry, nil
 	}
 	raw := make([]byte, block.Length)
 	if _, err := r.data.ReadAt(raw, block.Offset); err != nil {
@@ -248,15 +260,77 @@ func (r *DocStoreReader) loadBlock(bi int, block docBlockIndex) ([]StoredDoc, er
 	if err != nil {
 		return nil, fmt.Errorf("读取文档块 %d 内容失败: %w", bi, err)
 	}
-	var docs []StoredDoc
-	if err := json.Unmarshal(decoded, &docs); err != nil {
-		return nil, fmt.Errorf("解析文档块 %d 失败: %w", bi, err)
+	starts, ends, err := jsonArrayOffsets(decoded, int(block.Count))
+	if err != nil {
+		return nil, fmt.Errorf("解析文档块 %d 结构失败: %w", bi, err)
 	}
-	if len(docs) != int(block.Count) {
-		return nil, fmt.Errorf("文档块 %d 条数不符: 实际 %d，索引 %d", bi, len(docs), block.Count)
+	entry := &blockEntry{raw: decoded, starts: starts, ends: ends}
+	r.cache.put(bi, entry, int64(len(decoded)))
+	return entry, nil
+}
+
+// jsonArrayOffsets 扫描 JSON 数组，返回每篇文档的起止偏移。
+// 只做括号计数并跳过字符串内部，避免为每篇文档分配结构体。
+func jsonArrayOffsets(data []byte, expect int) ([]int32, []int32, error) {
+	starts := make([]int32, 0, expect)
+	ends := make([]int32, 0, expect)
+	i := 0
+	for i < len(data) && data[i] != '[' {
+		i++
 	}
-	r.cache.put(bi, docs, int64(len(decoded)))
-	return docs, nil
+	if i >= len(data) {
+		return nil, nil, fmt.Errorf("不是 JSON 数组")
+	}
+	i++
+	depth := 0
+	inString := false
+	escaped := false
+	start := -1
+	for ; i < len(data); i++ {
+		c := data[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			switch c {
+			case '\\':
+				escaped = true
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
+			if depth == 0 && c == '{' {
+				start = i
+			}
+			depth++
+		case '}', ']':
+			if depth == 0 {
+				if c == ']' {
+					if len(starts) != expect {
+						return nil, nil, fmt.Errorf("文档数与索引不符: 解析 %d，期望 %d", len(starts), expect)
+					}
+					return starts, ends, nil
+				}
+				continue
+			}
+			depth--
+			if depth == 0 && start >= 0 {
+				starts = append(starts, int32(start))
+				ends = append(ends, int32(i+1))
+				start = -1
+			}
+		}
+	}
+	if len(starts) != expect {
+		return nil, nil, fmt.Errorf("文档数与索引不符: 解析 %d，期望 %d", len(starts), expect)
+	}
+	return starts, ends, nil
 }
 
 // CacheStats 返回 docstore 块缓存的命中/未命中次数。
