@@ -27,3 +27,5 @@ smoke-config.yaml
 searchd-tmp.exe
 /data-rebuild/
 cfg-rebuild.yaml
+cover
+cover.out
