@@ -6,9 +6,9 @@ import (
 	"math"
 	"math/bits"
 	"sort"
+	"sync"
 	"time"
 
-	"github.com/mangenotwork/search/internal/analysis"
 	"github.com/mangenotwork/search/internal/query"
 	"github.com/mangenotwork/search/internal/segment"
 )
@@ -81,15 +81,14 @@ type fieldSnapshot struct {
 }
 
 // searchSnapshot 是查询开始时的只读视图，避免全程持写锁。
+// 字段信息直接引用无锁的原子注册表，不拷贝 map（每请求零分配）。
 type searchSnapshot struct {
-	segments     []*segment.SegmentReader
-	mem          *memtable
-	memMaxDoc    uint32
-	fieldIDs     []uint16
-	fieldsByName map[string]uint16
-	fieldSpecs   map[uint16]fieldSnapshot
-	analyzers    map[uint16]analysis.Analyzer
-	settings     ManifestSettings
+	segments  []*segment.SegmentReader
+	mem       *memtable
+	memMaxDoc uint32
+	fieldIDs  []uint16
+	reg       *fieldRegistryData
+	settings  ManifestSettings
 }
 
 // Search 执行查询。
@@ -112,9 +111,7 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 	if err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+	defer releaseSnapshot(snap)
 	// 单次查询在倒排扫描期间周期性检查取消；小语料下扫描很快，
 	// 这里额外在入口与关键阶段各检查一次，保证已取消的请求立即失败。
 	checkCtx := func() error {
@@ -130,20 +127,22 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 	groups := make([]*queryGroup, 0, len(q.Clauses))
 	for _, c := range q.Clauses {
 		ids := snap.fieldIDs
+		var exactID uint16
 		if c.Field != "" {
-			id, ok := snap.fieldsByName[c.Field]
-			if !ok || !snap.fieldSpecs[id].index {
+			spec, ok := snap.reg.byName[c.Field]
+			if !ok || !spec.Index {
 				return nil, fmt.Errorf("未知字段: %s", c.Field)
 			}
-			ids = []uint16{id}
+			exactID = spec.ID
+			ids = []uint16{exactID}
 		}
 		g := &queryGroup{required: c.Required || c.Phrase, excluded: c.Excluded, phrase: c.Phrase}
 		tokenOrder := make([]string, 0, 4)
 		tokenFields := make(map[string][]termField)
 		for _, id := range ids {
-			a := snap.analyzers[id]
-			if a == nil {
-				continue
+			a, err := ix.analyzerFor(id)
+			if err != nil {
+				return nil, err
 			}
 			for _, tok := range a.Analyze(c.Term) {
 				if tok.Text == "" {
@@ -226,15 +225,19 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 	scores := buf.scores
 	freqs := buf.freqs
 	termBits := make(map[termField]*bitset, len(allTerms))
+	var groupBitsets []*bitset
 	// 查询结束（含错误路径）归还池化缓冲，避免每查询数 MB 的分配。
 	defer func() {
 		putSearchBuf(buf)
 		for _, b := range termBits {
 			releaseBitset(b)
 		}
+		for _, b := range groupBitsets {
+			releaseBitset(b)
+		}
 	}()
 
-	avgCache := make(map[uint16]float64, len(snap.fieldSpecs))
+	avgCache := make(map[uint16]float64, len(snap.reg.byID))
 	avgLen := func(fieldID uint16) float64 {
 		if v, ok := avgCache[fieldID]; ok {
 			return v
@@ -253,8 +256,8 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 			continue
 		}
 		idf := math.Log(1 + (N-float64(df)+0.5)/(float64(df)+0.5))
-		spec := snap.fieldSpecs[tf.FieldID]
-		weight := spec.weight
+		spec := snap.reg.byID[tf.FieldID]
+		weight := spec.Weight
 		if weight <= 0 {
 			weight = 1
 		}
@@ -338,7 +341,7 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 	// 3) 布尔匹配。
 	var reqSets, optSets, excSets []*bitset
 	for _, g := range groups {
-		s := groupBitset(g, termBits, total)
+		s := groupBitset(g, termBits, total, &groupBitsets)
 		switch {
 		case g.excluded:
 			if s != nil {
@@ -615,59 +618,56 @@ func segmentSources(segments []*segment.SegmentReader, mem *memtable, memMaxDoc 
 	return out
 }
 
+// searchSnapshotPool 复用查询快照对象，避免每请求分配 map 与切片。
+var searchSnapshotPool = sync.Pool{
+	New: func() any { return &searchSnapshot{} },
+}
+
 func (ix *Index) snapshotForSearch(fieldNames []string) (*searchSnapshot, error) {
 	ix.mu.RLock()
-	defer ix.mu.RUnlock()
 	if ix.closed {
+		ix.mu.RUnlock()
 		return nil, ErrIndexClosed
 	}
-	snap := &searchSnapshot{
-		segments:     append([]*segment.SegmentReader(nil), ix.segments...),
-		mem:          ix.mem,
-		memMaxDoc:    uint32(ix.mem.Count()),
-		fieldIDs:     append([]uint16(nil), ix.defaultFields...),
-		fieldsByName: make(map[string]uint16, len(ix.fieldByName)),
-		fieldSpecs:   make(map[uint16]fieldSnapshot, len(ix.fieldByID)),
-		analyzers:    make(map[uint16]analysis.Analyzer, len(ix.analyzers)),
-		settings:     ix.manifest.Settings,
-	}
-	for name, spec := range ix.fieldByName {
-		snap.fieldsByName[name] = spec.ID
-	}
-	for id, spec := range ix.fieldByID {
-		snap.fieldSpecs[id] = fieldSnapshot{
-			name: spec.Name, index: spec.Index, weight: spec.Weight, positions: spec.Positions,
-		}
-	}
-	for id, a := range ix.analyzers {
-		snap.analyzers[id] = a
-	}
+	snap := searchSnapshotPool.Get().(*searchSnapshot)
+	snap.segments = append(snap.segments[:0], ix.segments...)
+	snap.mem = ix.mem
+	snap.memMaxDoc = uint32(ix.mem.Count())
+	snap.settings = ix.manifest.Settings
+	ix.mu.RUnlock()
+
+	// 字段与默认字段集来自无锁的原子快照，无需拷贝 map。
+	reg := ix.fieldSnap.load()
+	snap.reg = reg
+
 	if len(fieldNames) > 0 {
-		ids := make([]uint16, 0, len(fieldNames))
+		ids := snap.fieldIDs[:0]
 		for _, name := range fieldNames {
-			id, ok := snap.fieldsByName[name]
-			if !ok || !snap.fieldSpecs[id].index {
+			spec, ok := reg.byName[name]
+			if !ok || !spec.Index {
 				return nil, fmt.Errorf("未知字段: %s", name)
 			}
-			ids = append(ids, id)
+			ids = append(ids, spec.ID)
 		}
 		snap.fieldIDs = ids
+	} else {
+		snap.fieldIDs = append(snap.fieldIDs[:0], reg.defaults...)
 	}
 	if len(snap.fieldIDs) == 0 {
 		return nil, fmt.Errorf("索引没有可检索字段")
 	}
-	// 惰性初始化分析器（需要在只读快照下完成，故此处直接创建并回填到索引）。
-	for _, id := range snap.fieldIDs {
-		if snap.analyzers[id] != nil {
-			continue
-		}
-		a, err := analysis.New(ix.fieldByID[id].Analyzer, ix.cfg.Analyzer.FilterPos)
-		if err != nil {
-			return nil, fmt.Errorf("初始化字段 %d 分析器失败: %w", id, err)
-		}
-		snap.analyzers[id] = a
-	}
 	return snap, nil
+}
+
+// releaseSnapshot 归还快照对象。
+func releaseSnapshot(snap *searchSnapshot) {
+	if snap == nil {
+		return
+	}
+	snap.segments = snap.segments[:0]
+	snap.fieldIDs = snap.fieldIDs[:0]
+	snap.reg = nil
+	searchSnapshotPool.Put(snap)
 }
 
 func snapshotAvgLen(snap *searchSnapshot, fieldID uint16) float64 {
@@ -720,10 +720,10 @@ func (s *searchSnapshot) liveDocs() uint32 {
 	return n
 }
 
-func groupBitset(g *queryGroup, termBits map[termField]*bitset, total int) *bitset {
+func groupBitset(g *queryGroup, termBits map[termField]*bitset, total int, pooled *[]*bitset) *bitset {
 	tokenSets := make([]*bitset, 0, len(g.tokenGroups))
 	for _, terms := range g.tokenGroups {
-		union := newBitset(total)
+		union := acquireBitset(total)
 		any := false
 		for _, tf := range terms {
 			if bs, ok := termBits[tf]; ok {
@@ -732,7 +732,10 @@ func groupBitset(g *queryGroup, termBits map[termField]*bitset, total int) *bits
 			}
 		}
 		if !any {
+			releaseBitset(union)
 			union = nil
+		} else if pooled != nil {
+			*pooled = append(*pooled, union)
 		}
 		tokenSets = append(tokenSets, union)
 	}
@@ -746,7 +749,11 @@ func groupBitset(g *queryGroup, termBits map[termField]*bitset, total int) *bits
 				return nil
 			}
 			if acc == nil {
-				acc = s.clone()
+				acc = acquireBitset(total)
+				acc.or(s)
+				if pooled != nil {
+					*pooled = append(*pooled, acc)
+				}
 				continue
 			}
 			acc.and(s)
@@ -756,11 +763,14 @@ func groupBitset(g *queryGroup, termBits map[termField]*bitset, total int) *bits
 		}
 		return acc
 	}
-	out := newBitset(total)
+	out := acquireBitset(total)
 	for _, s := range tokenSets {
 		if s != nil {
 			out.or(s)
 		}
+	}
+	if pooled != nil {
+		*pooled = append(*pooled, out)
 	}
 	return out
 }

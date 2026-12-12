@@ -271,6 +271,7 @@ type PostingsReader struct {
 	post    *os.File
 	pos     *os.File
 	skipRaw []byte
+	cache   *postingsCache
 }
 
 // OpenPostings 打开 post.dat / pos.dat / skip.dat。
@@ -295,7 +296,10 @@ func OpenPostings(postPath, posPath, skipPath string) (*PostingsReader, error) {
 		_ = pos.Close()
 		return nil, fmt.Errorf("skip.dat 长度不合法: %d", len(skipRaw))
 	}
-	return &PostingsReader{post: post, pos: pos, skipRaw: skipRaw}, nil
+	return &PostingsReader{
+		post: post, pos: pos, skipRaw: skipRaw,
+		cache: newPostingsCache(4096), // 约 4096 块 × 128 条 ≈ 20MB 上限
+	}, nil
 }
 
 // List 读取一个倒排列表（按块惰性解码，缓存最近一块）。
@@ -354,34 +358,53 @@ func (l *PostingList) At(i int) (Posting, error) {
 func (l *PostingList) ForEach(fn func(p Posting) bool) error {
 	for bi := range l.entries {
 		e := l.entries[bi]
-		h, err := l.r.readBlockHeader(e.postOff)
+		block, err := l.r.blockAt(e.postOff)
 		if err != nil {
 			return err
 		}
-		docsLen := (int(h.count)*int(h.docBits) + 7) / 8
-		raw := make([]byte, postBlockHeaderSize+docsLen+((int(h.count)*int(h.tfBits)+7)/8))
-		if _, err := l.r.post.ReadAt(raw, int64(e.postOff)); err != nil {
-			return fmt.Errorf("读取倒排块失败: %w", err)
-		}
-		deltas, err := UnpackBits(raw[postBlockHeaderSize:postBlockHeaderSize+docsLen], int(h.count), h.docBits)
-		if err != nil {
-			return err
-		}
-		tfs, err := UnpackBits(raw[postBlockHeaderSize+docsLen:], int(h.count), h.tfBits)
-		if err != nil {
-			return err
-		}
-		doc := h.firstDoc
-		for i := 0; i < int(h.count); i++ {
-			if i > 0 {
-				doc += deltas[i]
-			}
-			if !fn(Posting{LocalDocID: doc, TF: tfs[i]}) {
+		for i := range block.entries {
+			if !fn(block.entries[i]) {
 				return nil
 			}
 		}
 	}
 	return nil
+}
+
+// blockAt 取解码后的倒排块（优先命中缓存）。
+func (r *PostingsReader) blockAt(postOff uint32) (*postBlock, error) {
+	if b, ok := r.cache.get(postOff); ok {
+		return b, nil
+	}
+	h, err := r.readBlockHeader(postOff)
+	if err != nil {
+		return nil, err
+	}
+	docsLen := (int(h.count)*int(h.docBits) + 7) / 8
+	tfLen := (int(h.count)*int(h.tfBits) + 7) / 8
+	raw := make([]byte, postBlockHeaderSize+docsLen+tfLen)
+	if _, err := r.post.ReadAt(raw, int64(postOff)); err != nil {
+		return nil, fmt.Errorf("读取倒排块失败: %w", err)
+	}
+	deltas, err := UnpackBits(raw[postBlockHeaderSize:postBlockHeaderSize+docsLen], int(h.count), h.docBits)
+	if err != nil {
+		return nil, err
+	}
+	tfs, err := UnpackBits(raw[postBlockHeaderSize+docsLen:], int(h.count), h.tfBits)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]Posting, h.count)
+	doc := h.firstDoc
+	for i := 0; i < int(h.count); i++ {
+		if i > 0 {
+			doc += deltas[i]
+		}
+		entries[i] = Posting{LocalDocID: doc, TF: tfs[i]}
+	}
+	b := &postBlock{entries: entries}
+	r.cache.put(postOff, b)
+	return b, nil
 }
 
 // Positions 返回第 i 条的位置列表；positions=false 时返回 nil。
