@@ -34,6 +34,7 @@ func PackBits(values []uint32, width uint8) []byte {
 }
 
 // UnpackBits 解包 n 个 width 位的值。
+// 按 64 位字批量提取（比逐 bit 循环快一个数量级，是打分热路径）。
 func UnpackBits(data []byte, n int, width uint8) ([]uint32, error) {
 	if width == 0 {
 		width = 1
@@ -48,17 +49,29 @@ func UnpackBits(data []byte, n int, width uint8) ([]uint32, error) {
 	if len(data) < need {
 		return nil, fmt.Errorf("数据不足: 需要 %d 字节，实际 %d", need, len(data))
 	}
+	if n == 0 {
+		return nil, nil
+	}
+
+	// 把字节流拼成 64 位字（末尾不足补零），避免非对齐读取。
+	nWords := (need + 7) / 8
+	words := make([]uint64, nWords)
+	for i := 0; i < need; i++ {
+		words[i/8] |= uint64(data[i]) << uint((i%8)*8)
+	}
+
+	mask := uint64(1)<<width - 1
 	out := make([]uint32, n)
+	w := uint64(width)
 	for i := 0; i < n; i++ {
-		base := i * int(width)
-		var v uint32
-		for b := 0; b < int(width); b++ {
-			pos := base + b
-			if data[pos/8]&(1<<uint(pos%8)) != 0 {
-				v |= 1 << uint(b)
-			}
+		bitPos := uint64(i) * w
+		wordIdx := bitPos >> 6
+		shift := bitPos & 63
+		v := words[wordIdx] >> shift
+		if shift+w > 64 && int(wordIdx)+1 < len(words) {
+			v |= words[wordIdx+1] << (64 - shift)
 		}
-		out[i] = v
+		out[i] = uint32(v & mask)
 	}
 	return out, nil
 }

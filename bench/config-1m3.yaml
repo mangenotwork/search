@@ -1,0 +1,19 @@
+﻿server:
+  addr: "127.0.0.1:18897"
+  query_timeout: 10s
+data:
+  path: "./bench/data-1m3"
+  sync: interval
+  segment_docs: 10000
+  merge_factor: 4
+  merge_max_docs: 40000
+  docstore_cache_bytes: 16777216
+log:
+  level: warn
+  access_log: false
+suggest:
+  enabled: false
+runtime:
+  gc_percent: 40
+  memory_limit_mb: 900
+  memory_log_seconds: 10

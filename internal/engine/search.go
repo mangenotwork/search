@@ -222,9 +222,17 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 		}
 	}
 
-	scores := make([]float64, total)
-	freqs := make([]uint32, total)
+	buf := getSearchBuf(total)
+	scores := buf.scores
+	freqs := buf.freqs
 	termBits := make(map[termField]*bitset, len(allTerms))
+	// 查询结束（含错误路径）归还池化缓冲，避免每查询数 MB 的分配。
+	defer func() {
+		putSearchBuf(buf)
+		for _, b := range termBits {
+			releaseBitset(b)
+		}
+	}()
 
 	avgCache := make(map[uint16]float64, len(snap.fieldSpecs))
 	avgLen := func(fieldID uint16) float64 {
@@ -254,7 +262,7 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 		if avg <= 0 {
 			avg = 1
 		}
-		bs := newBitset(total)
+		bs := acquireBitset(total)
 		scoreIt := scoring[tf]
 		steps := 0
 		var ctxErr error
@@ -359,12 +367,12 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 			}
 		}
 	case len(optSets) > 0:
-		matching = newBitset(total)
+		matching = acquireBitset(total)
 		for _, s := range optSets {
 			matching.or(s)
 		}
 	default:
-		matching = newBitset(total)
+		matching = acquireBitset(total)
 	}
 	for _, s := range excSets {
 		matching.andNot(s)
@@ -445,6 +453,14 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 		TookMS: float64(time.Since(start).Microseconds()) / 1000.0,
 		Terms:  queryTerms,
 	}, nil
+}
+
+// releaseSearchState 归还查询期缓冲（错误路径也要调用）。
+func releaseSearchState(buf *searchBuf, sets []*bitset) {
+	putSearchBuf(buf)
+	for _, b := range sets {
+		releaseBitset(b)
+	}
 }
 
 // candidateHeap 是容量受限的 top-K 堆：堆顶是「最差」的候选。

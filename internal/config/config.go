@@ -51,16 +51,19 @@ type RuntimeConfig struct {
 	MemoryLimitMB int `yaml:"memory_limit_mb"`
 	// FreeOSMemorySeconds >0 时周期性把空闲内存归还操作系统。
 	FreeOSMemorySeconds int `yaml:"free_os_memory_seconds"`
+	// MemoryLogSeconds >0 时周期性输出内存曲线（运维/排查用）。
+	MemoryLogSeconds int `yaml:"memory_log_seconds"`
 }
 
 type ServerConfig struct {
-	Addr         string      `yaml:"addr"`
-	ReadTimeout  Duration    `yaml:"read_timeout"`
-	WriteTimeout Duration    `yaml:"write_timeout"`
-	QueryTimeout Duration    `yaml:"query_timeout"`
-	MaxBodyBytes int64       `yaml:"max_body_bytes"`
-	Pprof        PprofConfig `yaml:"pprof"`
-	Token        string      `yaml:"token"`
+	Addr          string      `yaml:"addr"`
+	ReadTimeout   Duration    `yaml:"read_timeout"`
+	WriteTimeout  Duration    `yaml:"write_timeout"`
+	QueryTimeout  Duration    `yaml:"query_timeout"`
+	IngestTimeout Duration    `yaml:"ingest_timeout"`
+	MaxBodyBytes  int64       `yaml:"max_body_bytes"`
+	Pprof         PprofConfig `yaml:"pprof"`
+	Token         string      `yaml:"token"`
 }
 
 type PprofConfig struct {
@@ -113,12 +116,13 @@ type AnalyzerConfig struct {
 func Default() *Config {
 	return &Config{
 		Server: ServerConfig{
-			Addr:         "0.0.0.0:18888",
-			ReadTimeout:  Duration(30 * time.Second),
-			WriteTimeout: Duration(30 * time.Second),
-			QueryTimeout: Duration(5 * time.Second),
-			MaxBodyBytes: 32 << 20,
-			Pprof:        PprofConfig{Enabled: false, Addr: "127.0.0.1:6060"},
+			Addr:          "0.0.0.0:18888",
+			ReadTimeout:   Duration(30 * time.Second),
+			WriteTimeout:  Duration(30 * time.Second),
+			QueryTimeout:  Duration(5 * time.Second),
+			IngestTimeout: Duration(300 * time.Second),
+			MaxBodyBytes:  32 << 20,
+			Pprof:         PprofConfig{Enabled: false, Addr: "127.0.0.1:6060"},
 		},
 		Data: DataConfig{
 			Path:               "./data",
@@ -229,6 +233,9 @@ func (c *Config) Validate() error {
 	if c.Server.QueryTimeout.Std() <= 0 {
 		return fmt.Errorf("server.query_timeout: 必须大于 0")
 	}
+	if c.Server.IngestTimeout.Std() <= 0 {
+		return fmt.Errorf("server.ingest_timeout: 必须大于 0")
+	}
 	if c.Server.MaxBodyBytes < 1024 {
 		return fmt.Errorf("server.max_body_bytes: 至少 1024，当前 %d", c.Server.MaxBodyBytes)
 	}
@@ -310,6 +317,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Runtime.FreeOSMemorySeconds < 0 {
 		return fmt.Errorf("runtime.free_os_memory_seconds: 不能为负")
+	}
+	if c.Runtime.MemoryLogSeconds < 0 {
+		return fmt.Errorf("runtime.memory_log_seconds: 不能为负")
 	}
 
 	if c.Analyzer.Dict != "" {

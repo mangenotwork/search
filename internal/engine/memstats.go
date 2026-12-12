@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"log/slog"
+	"math"
 	"runtime"
 	"runtime/debug"
 	"time"
@@ -33,6 +35,35 @@ func StartMemoryReclaimer(interval time.Duration) (stop func()) {
 			case <-t.C:
 				runtime.GC()
 				debug.FreeOSMemory()
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() { close(done) }
+}
+
+// StartMemoryLogger 周期性输出内存曲线（定位增长来源用）。
+func StartMemoryLogger(log *slog.Logger, interval time.Duration) (stop func()) {
+	if interval <= 0 || log == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				m := readMemStats()
+				log.Warn("mem_sample",
+					"heap_alloc_mb", math.Round(m.HeapAllocMB),
+					"heap_inuse_mb", math.Round(m.HeapInuseMB),
+					"heap_sys_mb", math.Round(m.HeapSysMB),
+					"sys_mb", math.Round(m.SysMB),
+					"num_gc", m.NumGC,
+					"goroutines", m.Goroutines,
+				)
 			case <-done:
 				return
 			}

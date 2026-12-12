@@ -61,8 +61,13 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hits := make([]map[string]any, 0, len(res.Hits))
-	withPositions := parseBoolDefault(r.URL.Query().Get("positions"), true)
+	// positions 默认关闭：为每条命中回填位置是 1M 级语料下最贵的可选操作，
+	// 需要时显式 positions=true（或 highlight=true 自动开启）。
+	withPositions := parseBoolDefault(r.URL.Query().Get("positions"), false)
 	withHighlight := parseBoolDefault(r.URL.Query().Get("highlight"), false)
+	if withHighlight {
+		withPositions = true
+	}
 	hlFields := splitCSV(r.URL.Query().Get("hl_fields"))
 	hlOpts := highlight.DefaultOptions()
 	if v := parseIntDefault(r.URL.Query().Get("hl_size"), 0); v > 0 {

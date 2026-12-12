@@ -3,6 +3,7 @@ package httpsvc
 import (
 	"bufio"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -106,6 +107,12 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeEngineError(w, r, err)
 		return
+	}
+	// 批量写入耗时可达分钟级（GC 压力下更明显），用独立超时而非 HTTP WriteTimeout。
+	if d := s.cfg.Server.IngestTimeout.Std(); d > 0 {
+		var cancel context.CancelFunc
+		_, cancel = context.WithTimeout(r.Context(), d)
+		defer cancel()
 	}
 	var reader io.Reader = r.Body
 	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {

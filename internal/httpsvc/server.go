@@ -67,9 +67,12 @@ func (s *Server) ListenAndServe() error {
 		Handler:           s.handler,
 		ReadTimeout:       s.cfg.Server.ReadTimeout.Std(),
 		ReadHeaderTimeout: 10 * time.Second,
-		WriteTimeout:      s.cfg.Server.WriteTimeout.Std(),
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    1 << 20,
+		// 注意：不能设置 WriteTimeout——它覆盖整个响应写出，包含 handler 执行时间，
+		// 批量写入（bulk）在 GC 压力下可能超过该值，导致连接被强制关闭。
+		// 写入侧的超时改由各 handler 的 context（ingest_timeout）控制。
+		WriteTimeout:   0,
+		IdleTimeout:    60 * time.Second,
+		MaxHeaderBytes: 1 << 20,
 	}
 	ln, err := net.Listen("tcp", s.cfg.Server.Addr)
 	if err != nil {
