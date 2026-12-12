@@ -24,3 +24,6 @@ smoke-config.yaml
 # 构建/剖面输出
 /dist/
 *.test.exe
+searchd-tmp.exe
+/data-rebuild/
+cfg-rebuild.yaml
