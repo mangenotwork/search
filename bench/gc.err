@@ -1,4 +1,0 @@
-{"time":"2026-12-12T17:00:37.5190789+08:00","level":"WARN","msg":"slow_query","request_id":"7953765147ca84f8","index":"news","q":"经济","page":1,"size":10,"total":484,"took_ms":892.91}
-{"time":"2026-12-12T17:00:37.5205855+08:00","level":"WARN","msg":"slow_query","request_id":"83f030d005b03b3a","index":"news","q":"经济","page":1,"size":10,"total":484,"took_ms":894.416}
-{"time":"2026-12-12T17:00:37.5205855+08:00","level":"WARN","msg":"slow_query","request_id":"5cfbf33cb9dc63ef","index":"news","q":"民生","page":1,"size":10,"total":3776,"took_ms":894.416}
-{"time":"2026-12-12T17:00:37.5205855+08:00","level":"WARN","msg":"slow_query","request_id":"48162ccae15da1c8","index":"news","q":"国安 民生","page":1,"size":10,"total":18578,"took_ms":894.416}
