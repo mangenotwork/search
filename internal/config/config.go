@@ -40,6 +40,17 @@ type Config struct {
 	Suggest  SuggestConfig  `yaml:"suggest"`
 	Log      LogConfig      `yaml:"log"`
 	Analyzer AnalyzerConfig `yaml:"analyzer"`
+	Runtime  RuntimeConfig  `yaml:"runtime"`
+}
+
+// RuntimeConfig 控制 Go 运行时内存行为。
+type RuntimeConfig struct {
+	// GCPercent 对应 GOGC：越小越频繁回收、堆越紧凑（默认 50）。
+	GCPercent int `yaml:"gc_percent"`
+	// MemoryLimitMB 对应 GOMEMLIMIT：0 表示不限制，建议设为可用内存的 70~80%。
+	MemoryLimitMB int `yaml:"memory_limit_mb"`
+	// FreeOSMemorySeconds >0 时周期性把空闲内存归还操作系统。
+	FreeOSMemorySeconds int `yaml:"free_os_memory_seconds"`
 }
 
 type ServerConfig struct {
@@ -139,6 +150,7 @@ func Default() *Config {
 			SlowQueryMS: 50,
 			AccessLog:   true,
 		},
+		Runtime: RuntimeConfig{GCPercent: 50, MemoryLimitMB: 0, FreeOSMemorySeconds: 300},
 		Analyzer: AnalyzerConfig{
 			FilterPos: []string{"w", "u", "uj", "y", "a", "e", "d"},
 		},
@@ -288,6 +300,16 @@ func (c *Config) Validate() error {
 	}
 	if c.Log.SlowQueryMS < 0 {
 		return fmt.Errorf("log.slow_query_ms: 不能为负")
+	}
+
+	if c.Runtime.GCPercent < 10 || c.Runtime.GCPercent > 1000 {
+		return fmt.Errorf("runtime.gc_percent: 取值 10..1000，当前 %d", c.Runtime.GCPercent)
+	}
+	if c.Runtime.MemoryLimitMB < 0 {
+		return fmt.Errorf("runtime.memory_limit_mb: 不能为负")
+	}
+	if c.Runtime.FreeOSMemorySeconds < 0 {
+		return fmt.Errorf("runtime.free_os_memory_seconds: 不能为负")
 	}
 
 	if c.Analyzer.Dict != "" {

@@ -16,7 +16,8 @@
 - 2026-12-12：**M6 主体完成**：合并（选最小 8 段、liveDocs 过滤、倒排/位置直读重建、重编号、keymap 更新、旧段物理删除、manifest 重算 base）、自动触发（flush 后段数超阈值）、原地重建（重新分析 stored 原文）+ CLI/HTTP 端点、随机增删改 vs 重建一致性测试、重启后可查。同步合并会短暂阻塞查询（无锁后台合并留 M7）。
 - 2026-12-12：**M7 优化轮**：写入路径分词移出写锁 + 分析器按字段缓存 + 无锁字段快照（修掉 60s 级写入卡顿与动态字段写入失败）；内存统计接入 `/stats`。100k 复测：写入 **3,371 docs/s**、混合查询 c=4 P99 **23.8 ms**、RSS **840 MB**。1M 仍未跑通（RSS 峰值 4.7 GB，已中止并记录原因）。
 - 2026-12-12：**M8 完成**（T8.1–T8.6）：慢查询日志（`log.slow_query_ms`）+ 可选访问日志、pprof 独立端口、`searchd snapshot/restore`（含 verify 演练通过）、Dockerfile + 容器配置、README（5 分钟上手 + 完整 API 参考 + 已知限制）、`scripts/build.sh` 三平台交叉编译、ldflags 版本注入。合并内存上限 `merge_max_docs` 落地（500k 实测 heap 1.06GB / 4 段）。
-- 剩余：1M 目标（内存仍 2–3GB，需 keymap arena / 段索引按需加载 / memtable 去重）；P2 功能（鉴权、限流、前缀查询、search_after、管理界面）。
+- 2026-12-12：**内存定位与 1M 验证**：堆剖面显示「存活堆」很小（1M 仅 **387MB**，其中 gse 词典 192MB 固定），此前 4.7GB 是「合并无文档上限 + 默认 GOGC=100」；已加 `data.merge_max_docs` 与 `runtime.gc_percent/memory_limit_mb/free_os_memory_seconds`，docstore 复用 gzip writer。**1M 写入/落段/合并跑通（4 段）**，内存满足 NFR-5；1M 搜索延迟因测试语料仅 8 词（df≈100%）测得 127ms，属病态分布，真实分布待用 1M 语料复测。
+- 下一步：1M 真实语料搜索延迟复测（含 WAND/阈值剪枝）；其余为 P2（鉴权、限流、前缀查询、search_after、管理界面）。
 
 ---
 

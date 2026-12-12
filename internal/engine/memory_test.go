@@ -1,18 +1,27 @@
 package engine
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/mangenotwork/search/internal/config"
 	"github.com/mangenotwork/search/internal/segment"
 )
 
 // printMem 输出关键内存指标，便于按阶段定位增长来源。
+// SEARCHD_MEM_GC=1 时先强制 GC，得到「存活堆」而不是含垃圾的堆。
 func printMem(t *testing.T, label string) {
 	t.Helper()
+	if os.Getenv("SEARCHD_MEM_GC") == "1" {
+		runtime.GC()
+	}
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	const mb = 1024 * 1024
@@ -67,7 +76,13 @@ func TestMemoryBreakdown(t *testing.T) {
 		}
 	}
 
-	const rounds = 20
+	// rounds 可通过环境变量调整（默认 8，即 20 万篇），避免压测占满本机内存。
+	rounds := 8
+	if v := os.Getenv("SEARCHD_MEM_ROUNDS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			rounds = n
+		}
+	}
 	for r := 0; r < rounds; r++ {
 		for d := 0; d < 25000; d++ {
 			if _, err := ix.UpsertDocument(nextDoc()); err != nil {
@@ -84,4 +99,32 @@ func TestMemoryBreakdown(t *testing.T) {
 
 	st := ix.Stats()
 	t.Logf("最终: docs=%d live=%d segments=%d", st.Docs, st.LiveDocs, st.Segments)
+
+	// 搜索延迟：混合单词/双词查询，统计 P50/P95/P99。
+	if os.Getenv("SEARCHD_MEM_SEARCH") == "1" {
+		queries := []string{"国安", "民生", "经济", "国安 民生", "经济 发展", "科技"}
+		lat := make([]time.Duration, 0, 600)
+		ctx := context.Background()
+		for round := 0; round < 100; round++ {
+			for _, q := range queries {
+				t0 := time.Now()
+				res, err := ix.Search(ctx, SearchRequest{Query: q, Page: 1, Size: 10})
+				if err != nil {
+					t.Errorf("query %q 失败: %v", q, err)
+					return
+				}
+				if res.Total == 0 {
+					t.Errorf("query %q 无命中（语料应包含该词）", q)
+				}
+				lat = append(lat, time.Since(t0))
+			}
+		}
+		sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+		pick := func(p float64) float64 {
+			return float64(lat[int(float64(len(lat)-1)*p)].Microseconds()) / 1000
+		}
+		t.Logf("搜索延迟: n=%d p50=%.2fms p95=%.2fms p99=%.2fms max=%.2fms",
+			len(lat), pick(0.50), pick(0.95), pick(0.99),
+			float64(lat[len(lat)-1].Microseconds())/1000)
+	}
 }

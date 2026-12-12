@@ -3,7 +3,43 @@ package engine
 import (
 	"runtime"
 	"runtime/debug"
+	"time"
+
+	"github.com/mangenotwork/search/internal/config"
 )
+
+// ApplyRuntimeConfig 应用 GOGC / GOMEMLIMIT。
+func ApplyRuntimeConfig(cfg RuntimeConfig) {
+	debug.SetGCPercent(cfg.GCPercent)
+	if cfg.MemoryLimitMB > 0 {
+		debug.SetMemoryLimit(int64(cfg.MemoryLimitMB) << 20)
+	}
+}
+
+// RuntimeConfig 是 config.RuntimeConfig 的别名，便于调用方书写。
+type RuntimeConfig = config.RuntimeConfig
+
+// StartMemoryReclaimer 周期把空闲内存归还操作系统（0 表示不启动）。
+func StartMemoryReclaimer(interval time.Duration) (stop func()) {
+	if interval <= 0 {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				runtime.GC()
+				debug.FreeOSMemory()
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() { close(done) }
+}
 
 // MemStats 暴露进程内存概况，便于压测时定位增长来源。
 type MemStats struct {

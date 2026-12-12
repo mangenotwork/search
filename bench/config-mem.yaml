@@ -11,3 +11,8 @@ log:
   level: warn
 suggest:
   enabled: false
+
+runtime:
+  gc_percent: 50          # 越小堆越紧凑、GC 更频繁
+  memory_limit_mb: 1400   # 0 = 不限制；建议设为可用内存 70~80%
+  free_os_memory_seconds: 300  # 周期性归还空闲内存，0 = 关闭

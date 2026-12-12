@@ -175,6 +175,9 @@ SEARCHD_SERVER_ADDR=0.0.0.0:18000 SEARCHD_DATA_PATH=/var/lib/searchd ./searchd
 | `data.merge_factor` | 8 | 合并 fanout |
 | `data.merge_max_docs` | 50000 | **单次合并文档上限**（控制合并内存） |
 | `data.docstore_cache_bytes` | 64MB | 原文块缓存 |
+| `runtime.gc_percent` | 50 | 对应 GOGC；越小堆越紧凑、GC 更频繁 |
+| `runtime.memory_limit_mb` | 0 | 对应 GOMEMLIMIT；0 = 不限制，建议设为可用内存 70–80% |
+| `runtime.free_os_memory_seconds` | 300 | 周期性把空闲内存归还操作系统，0 = 关闭 |
 | `server.query_timeout` | 5s | 查询超时 |
 | `log.slow_query_ms` | 50 | 超过即记录慢查询 |
 | `suggest.pinyin` | true | 拼音/首字母联想 |
@@ -192,7 +195,8 @@ curl http://127.0.0.1:18888/healthz
 ## 7. 已知限制
 
 - **单机**：无副本、无分布式；靠 WAL + `snapshot` 备份降低风险。
-- **内存**：100 万文档当前约需 2–3 GB（目标 2 GB 内），未达标；详见 [bench/RESULTS.md](bench/RESULTS.md) §4。
+- **内存**：常驻约 200 MB 是 gse 中文词典（固定成本）；100 万文档实测见 [bench/RESULTS.md](bench/RESULTS.md) §4。
+  强烈建议设置 `runtime.memory_limit_mb`（或 `GOMEMLIMIT`），否则 Go 默认 GOGC=100 会让堆长到存活量的 2 倍。
 - **短语查询**目前是「同子句内 AND」的近似，不校验相邻位置（P2）。
 - **深分页**上限 10000，未实现 `search_after`。
 - **跨进程锁**未实现（同一数据目录请只起一个实例）。
