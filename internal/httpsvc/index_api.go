@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mangenotwork/search/internal/analysis"
 	"github.com/mangenotwork/search/internal/engine"
 	"github.com/mangenotwork/search/internal/segment"
 )
@@ -96,6 +97,16 @@ func (s *Server) handleIndexCreate(w http.ResponseWriter, r *http.Request) {
 	if len(fields) == 0 {
 		writeEngineError(w, r, engine.BadRequest("fields 不能为空"))
 		return
+	}
+	// 建索引时就校验分析器：否则非法 analyzer 会被接受，直到第一次查询才报错。
+	for _, spec := range fields {
+		if !spec.Index {
+			continue
+		}
+		if _, err := analysis.New(spec.Analyzer, nil); err != nil {
+			writeEngineError(w, r, engine.BadRequest("字段 %s 的 analyzer %q 不可用: %v", spec.Name, spec.Analyzer, err))
+			return
+		}
 	}
 
 	schema := engine.Schema{

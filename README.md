@@ -242,4 +242,22 @@ go run ./cmd/bench -mode write  -base http://127.0.0.1:18888 -index news -file b
 go run ./cmd/bench -mode search -base http://127.0.0.1:18888 -index news -n 3000 -c 4
 ```
 
+### 把目录里的文章批量导入
+
+```bash
+# 扫描目录下全部 .md/.txt，映射为 title/content/topic/version/file_type/path 字段
+go run ./cmd/importer -dir "D:\知识文章\知识文章" -base http://127.0.0.1:18888 -index it-articles -recreate
+go run ./cmd/importer -dir <目录> -dry       # 只统计不写入
+```
+
+### 接口全量自检
+
+```bash
+go run ./cmd/apicheck -base http://127.0.0.1:18888 -index it-articles
+go run ./cmd/apicheck -base http://127.0.0.1:18888 -index it-articles -only suggest   # 只跑联想相关
+```
+
 Windows 无 cgo，`go test -race` 请用 CI（Linux job）执行。
+
+知识文章语料的完整测试用例（含 curl 示例与预期结果）：[docs/TESTCASES-it-articles.md](docs/TESTCASES-it-articles.md)，
+可执行脚本：[examples/it-articles-testcases.ps1](examples/it-articles-testcases.ps1)。

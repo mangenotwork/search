@@ -282,3 +282,56 @@ func iDiv(n int) int {
 	}
 	return n
 }
+
+// TestRebuildProducesSegmentFromMemtable 回归：文档只在内存表时，重建必须先落段再重建，
+// 否则重建会成为空操作（API 返回成功但没有产出任何段）。
+func TestRebuildProducesSegmentFromMemtable(t *testing.T) {
+	cfg := config.Default()
+	cfg.Data.Path = t.TempDir()
+	cfg.Data.Sync = "never"
+	cfg.Suggest.Enabled = false
+	cfg.Search.WarmupTerms = 0
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := Open(cfg, testLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = eng.Close() }()
+	ix, err := eng.CreateIndexWithSchema("mem", Schema{Fields: []segment.FieldSpec{
+		{ID: 1, Name: "title", Index: true, Store: true, Positions: true, Weight: 1, Analyzer: "en"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		if _, err := ix.UpsertDocument(Document{
+			Key:    fmt.Sprintf("k%02d", i),
+			Fields: map[string][]string{"title": {"hello world"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 此时全部文档都在内存表，没有任何段。
+	if got := ix.Stats().Segments; got != 0 {
+		t.Fatalf("前置条件不符，段数应为 0，实际 %d", got)
+	}
+	if err := ix.Rebuild(); err != nil {
+		t.Fatalf("重建失败: %v", err)
+	}
+	st := ix.Stats()
+	if st.Segments == 0 {
+		t.Fatal("重建后应产出段（内存表需先落段）")
+	}
+	if st.MemDocs != 0 {
+		t.Fatalf("重建后内存表应为空，实际 %d", st.MemDocs)
+	}
+	res, err := ix.Search(context.Background(), SearchRequest{Query: "hello", Page: 1, Size: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Total != 50 {
+		t.Fatalf("重建后命中数不符: %d", res.Total)
+	}
+}

@@ -99,7 +99,8 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 	}
 	q, err := query.Parse(req.Query)
 	if err != nil {
-		return nil, err
+		// 查询语法错误属于客户端问题：映射为 400，而不是 500。
+		return nil, fmt.Errorf("%w: %s", ErrInvalidArgument, err.Error())
 	}
 	page, size, err := normalizePage(req.Page, req.Size)
 	if err != nil {
@@ -131,7 +132,7 @@ func (ix *Index) Search(ctx context.Context, req SearchRequest) (*SearchResult, 
 		if c.Field != "" {
 			spec, ok := snap.reg.byName[c.Field]
 			if !ok || !spec.Index {
-				return nil, fmt.Errorf("未知字段: %s", c.Field)
+				return nil, fmt.Errorf("%w: 未知字段: %s", ErrInvalidArgument, c.Field)
 			}
 			exactID = spec.ID
 			ids = []uint16{exactID}
@@ -645,7 +646,7 @@ func (ix *Index) snapshotForSearch(fieldNames []string) (*searchSnapshot, error)
 		for _, name := range fieldNames {
 			spec, ok := reg.byName[name]
 			if !ok || !spec.Index {
-				return nil, fmt.Errorf("未知字段: %s", name)
+				return nil, fmt.Errorf("%w: 未知字段: %s", ErrInvalidArgument, name)
 			}
 			ids = append(ids, spec.ID)
 		}
@@ -885,7 +886,7 @@ func normalizePage(page, size int) (int, int, error) {
 		size = 100
 	}
 	if (page-1)*size+size > 10000 {
-		return 0, 0, fmt.Errorf("深分页超出限制：from+size ≤ 10000")
+		return 0, 0, fmt.Errorf("%w: 深分页超出限制：from+size ≤ 10000", ErrInvalidArgument)
 	}
 	return page, size, nil
 }

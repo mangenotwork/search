@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mangenotwork/search/internal/apperr"
 	"github.com/mangenotwork/search/pkg/version"
 )
 
@@ -34,6 +35,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
+	// "GET /" 是 catch-all 模式，必须排除其它路径，否则未知路由会返回 200 的服务信息。
+	if r.URL.Path != "/" {
+		WriteError(w, r, apperr.New(apperr.CodeNotFound, "接口不存在: "+r.URL.Path, nil))
+		return
+	}
 	WriteOK(w, r, map[string]any{
 		"service": "searchd",
 		"version": version.Version,

@@ -29,3 +29,8 @@ searchd-tmp.exe
 cfg-rebuild.yaml
 cover
 cover.out
+config-it.yaml
+/data-it-articles/
+it-server.err
+it-server.out
+it-server.pid

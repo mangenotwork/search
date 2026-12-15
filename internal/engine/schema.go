@@ -355,11 +355,13 @@ func BadRequest(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidArgument, fmt.Sprintf(format, args...))
 }
 
-// ReloadSuggest 强制重建联想索引。
+// ReloadSuggest 强制重建联想索引（绕过 refresh_interval 节流）。
 func (ix *Index) ReloadSuggest() error {
 	ix.sgMu.Lock()
 	ix.sgBuilt = false
 	ix.sgDirty.Store(true)
+	// 清空上次构建时间，否则 ensureSuggest 的节流检查会直接返回而不重建。
+	ix.sgBuildAt = time.Time{}
 	ix.sgMu.Unlock()
 	return ix.ensureSuggest()
 }

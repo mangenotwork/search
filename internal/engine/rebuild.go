@@ -41,6 +41,20 @@ func (ix *Index) rebuildOnce() error {
 	ix.rebuilding.Store(true)
 	defer ix.rebuilding.Store(false)
 
+	// 0) 先把内存表落段：否则「只在内存里的文档」不会被重建，
+	// 重建会变成空操作（曾因漏掉这一步导致 430 篇全在内存时 rebuild 返回成功但没产出段）。
+	// 落段本身只需一次写锁，随后所有重活都在锁外。
+	ix.mu.Lock()
+	if ix.closed {
+		ix.mu.Unlock()
+		return ErrIndexClosed
+	}
+	if err := ix.flushLocked(); err != nil {
+		ix.mu.Unlock()
+		return err
+	}
+	ix.mu.Unlock()
+
 	// 1) 短锁快照：源段、字段、version 基线。
 	ix.mu.RLock()
 	if ix.closed {
