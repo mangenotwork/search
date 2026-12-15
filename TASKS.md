@@ -245,7 +245,7 @@
 
 **M8 DoD**：按 README 在干净机器 5 分钟起服务；备份恢复演练成功；v1.0.0 tag。
 > 2026-12-12 验收：README 覆盖构建/建索引/写入/搜索/高亮/联想/CLI/配置/Docker/限制；`snapshot` + `restore` + `verify` 实测通过；Dockerfile 多阶段 + 非 root + HEALTHCHECK（本机未装 Docker，镜像构建待 CI 验证）；`-version` 与 ldflags 注入验证通过；`GOOS=linux` 交叉编译成功。
-> 未做：v1.0.0 tag 与线上镜像构建（需要 CI/Registry）；端到端中文冒烟受本机命令行编码限制，以 Go 测试为准。
+> 2026-12-15 更新：**已定版 v1.0.0**（`pkg/version` 默认值、Docker `ARG VERSION`、git tag 三处一致）。未做：线上镜像构建（需要 CI/Registry）。
 
 ---
 
@@ -425,3 +425,5 @@ T8.x（可在 M6/M7 期间并行）
 
 > 唯一未达标/未实现的核心算法项：**T3.8 block-max WAND**（v1 用位图+分数数组替代，实测已满足 NFR-3；延期理由见 DESIGN §8.2）。
 
+
+- 2026-12-15：**定版 v1.0.0**。`pkg/version.Version` 默认值由 `dev` 改为 `v1.0.0`（未注入 ldflags 也一致）、Dockerfile `ARG VERSION` 同步、新增 `CHANGELOG.md`、打 annotated tag `v1.0.0`。`searchd -version` 与 `/healthz.version` 均返回 `v1.0.0`。
