@@ -263,3 +263,24 @@ Windows 无 cgo，`go test -race` 请用 CI（Linux job）执行。
 
 知识文章语料的完整测试用例（含 curl 示例与预期结果）：[docs/TESTCASES-it-articles.md](docs/TESTCASES-it-articles.md)，
 可执行脚本：[examples/it-articles-testcases.ps1](examples/it-articles-testcases.ps1)。
+
+### 仓库约定（哪些不入库）
+
+`.gitignore` 已屏蔽以下内容，**请勿提交**：
+
+| 类别 | 示例 |
+|---|---|
+| Go 构建产物 | `searchd`、`searchd.exe`、`*.test.exe`、`dist/`、`bin/` |
+| 打包/发布文件 | `*.zip`、`*.tar.gz`、`*.tgz`、`*.7z`、`*.deb`、`*.rpm`、`*.msi` |
+| 运行期数据目录 | `data/`、`data-*/`（如 `data-it-articles/`）、`bench/data*/`、`snap*/`、`restore*/` |
+| 语料与日志 | `*.ndjson`、`bench/*.log`、`*.log`、`*.err`、`*.out`、`*.pid` |
+| 本地配置 | `config-it.yaml`、`cfg-*.yaml`、`smoke-*.yaml`（含本机路径/端口） |
+| 覆盖率与剖面 | `cover`、`cover.out`、`*.prof`、`*profile` |
+| IDE / OS | `.idea/`、`.vscode/`、`.DS_Store`、`Thumbs.db` |
+
+提交前可自检：`git add -A --dry-run`（应只列出源码/文档/配置模板）。
+
+`.gitattributes` 统一了换行（仓库内 LF、`*.ps1` 检出 CRLF、二进制不参与转换）。
+
+> 若 `git push` 报 `SSL_ERROR_SYSCALL` 或 `Connection was reset`，是 OpenSSL 后端在部分网络环境下握手失败，
+> 执行一次 `git config http.sslBackend schannel`（Windows 原生 TLS）即可。
