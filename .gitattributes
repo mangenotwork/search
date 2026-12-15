@@ -1,0 +1,29 @@
+# 统一换行处理：仓库内文本用 LF，检出时按平台自动转换
+* text=auto
+
+# Go 源码与文档：仓库内 LF
+*.go        text eol=lf
+*.md        text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.json      text eol=lf
+*.mod       text eol=lf
+*.sum       text eol=lf
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+
+# Windows 脚本：检出时 CRLF（避免 PowerShell 5.1 解析问题）
+*.ps1       text eol=crlf
+*.bat       text eol=crlf
+
+# 二进制/打包文件：不做文本转换与 diff
+*.exe       binary
+*.zip       binary
+*.gz        binary
+*.tar       binary
+*.7z        binary
+*.png       binary
+*.jpg       binary
+
+# 测试基线快照：保留原样，避免 diff 噪音
+internal/engine/testdata/*  text eol=lf

@@ -1,36 +1,72 @@
-﻿# 构建产物
-searchd
-searchd.exe
+# ===== Go 构建产物（可执行文件 / 测试二进制）=====
+/searchd
+/searchd.exe
+/searchd-tmp.exe
 *.exe
+*.test
+*.test.exe
+/dist/
+/bin/
+/out/
 
-# 运行期数据
+# ===== 打包/发布文件（不入库，由 scripts/build.sh 生成）=====
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.tar.bz2
+*.tar.xz
+*.7z
+*.rar
+*.gz
+*.deb
+*.rpm
+*.dmg
+*.pkg
+*.apk
+*.msi
+
+# ===== 运行期数据目录（索引数据，体积大且可重建）=====
 /data/
-/tmp-smoke-data/
-
-# 压测数据（体积大，不入库；用 cmd/datagen 重新生成）
-/bench/*.ndjson
+/data-*/
 /bench/data*/
+/snap*/
+/restore*/
+/snapshot*/
+
+# ===== 压测语料与日志（用 cmd/datagen 重新生成）=====
+*.ndjson
 /bench/*.log
 /bench/searchd.exe
 
-# 冒烟测试临时文件
-smoke.err
-smoke.out
-smoke-config.yaml
+# ===== 本地运行配置与进程文件（含本机路径/端口，不应入库）=====
+/config-it.yaml
+/cfg-*.yaml
+/smoke-*.yaml
+*.pid
+it-server.*
 
-# IDE
-/.idea/
+# ===== 日志与临时输出 =====
+*.log
+*.err
+*.out
+*.tmp
+*.bak
 
-# 构建/剖面输出
-/dist/
-*.test.exe
-searchd-tmp.exe
-/data-rebuild/
-cfg-rebuild.yaml
+# ===== 覆盖率 / 性能剖面 =====
 cover
 cover.out
-config-it.yaml
-/data-it-articles/
-it-server.err
-it-server.out
-it-server.pid
+*.prof
+*.ppm
+*.trace
+*.cpuprofile
+*.memprofile
+
+# ===== IDE / 编辑器 / 操作系统 =====
+/.idea/
+/.vscode/
+/.fleet/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
