@@ -19,8 +19,9 @@ func authMiddleware(tokens []string) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// 健康检查与 pprof 之外的探测端点不鉴权，便于探活。
-			if r.URL.Path == "/healthz" {
+			// 健康检查与管理台静态页不鉴权：页面本身不含数据，
+			// 它调用的 /v1 接口仍会经过这里校验 token。
+			if r.URL.Path == "/healthz" || r.URL.Path == "/admin" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -132,7 +133,7 @@ func rateLimitMiddleware(limiter *rateLimiter) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/healthz" {
+			if r.URL.Path == "/healthz" || r.URL.Path == "/admin" {
 				next.ServeHTTP(w, r)
 				return
 			}

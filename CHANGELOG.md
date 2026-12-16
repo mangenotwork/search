@@ -1,5 +1,42 @@
 # 变更记录
 
+## v1.0.1 — 2026-12-16
+
+新增**Web 管理台**：浏览器打开 `http://<host>:<port>/admin` 即可调试查询、查看数据与资源占用。
+单文件内嵌（`go:embed`）、无外部依赖、离线可用。
+
+### 新增
+
+- **管理台页面** `GET /admin`（免鉴权，页面本身不含数据）
+  - **资源占用**：heap_alloc / heap_inuse / heap_sys / sys、GC 次数与距上次 GC、goroutines，
+    以及 `heap_alloc / next_gc` 进度条（直观看出离下次 GC 有多近）。
+  - **磁盘占用**：数据目录总量、每个索引的「总计 / 段 / WAL / 原文 / 倒排 / 段数」，
+    段级明细（段目录、文档数、存活数、体积）。
+  - **运行时**：Go 版本、NumCPU/GOMAXPROCS、GC 次数、GOGC 与 GOMEMLIMIT。
+  - **索引视图**：schema 表（字段 id/可检索/存储/位置/多值/权重/分析器）、stats、段列表、原始 JSON。
+  - **搜索调试**：查询语法、fields、sort、分页、高亮/位置/原文、hl_fields、w_order/w_time 覆盖；
+    结果区展示分数、key、高亮片段、`matches` 条数，并附完整原始 JSON。
+  - **文档查看**：按 key 读取 stored 字段（支持 `include_fields`）。
+  - **位置查询**：按 key + terms 查 `matches`（B 端点）。
+  - **联想调试**：q/size/type/fields，展示候选的 df 与命中字段。
+  - **运维操作**：重建索引、重建联想索引（带确认）。
+- **概览接口** `GET /admin/api/overview`（**受 token 保护**）：版本、运行时长、内存、运行时、
+  磁盘（含段级明细）、索引清单、是否开启鉴权。
+- engine 新增 `SystemStats()`：目录扫描统计磁盘占用（数据目录 / 索引 / 段 / 原文块 / 倒排），
+  并采集运行时与内存指标。
+
+### 变更
+
+- 鉴权放行范围新增 `/admin`（仅静态页）；`/admin/api/*` 与 `/v1/*` 仍需 token。
+  页面右上角填 token 后保存在浏览器 `localStorage`，前端请求自动带 `Authorization`。
+- 管理台每 15 秒自动刷新一次概览（只读接口，压力很小）。
+
+### 测试
+
+- `internal/httpsvc/admin_test.go`：页面可达性与关键区块、概览字段结构、
+  「静态页放行但接口拒绝无 token 请求」、写入+落段后磁盘占用增长、段统计正确，
+  以及前端脚本引用的元素 id 完整性静态校验（防单文件 UI 拼错 id 导致点击无响应）。
+
 ## v1.0.0 — 2026-12-15
 
 首个正式发布版。定位：**轻量级单机倒排搜索服务**（HTTP 服务，非库），面向 100 万以内数据。

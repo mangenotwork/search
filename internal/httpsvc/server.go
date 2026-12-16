@@ -39,6 +39,10 @@ func New(cfg *config.Config, eng *engine.Engine, log *slog.Logger) *Server {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+
+	// 管理界面：静态页免鉴权（页面本身无数据），其调用的 /v1 接口仍受 token 保护。
+	s.mux.HandleFunc("GET /admin", s.handleAdmin)
+	s.mux.HandleFunc("GET /admin/api/overview", s.handleAdminOverview)
 	s.mux.HandleFunc("GET /", s.handleRoot)
 
 	s.mux.HandleFunc("GET /v1/indices", s.handleIndexList)

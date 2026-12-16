@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>searchd 管理台</title>
+<style>
+:root{
+  --bg:#0f1418; --panel:#161d23; --panel2:#1c252d; --line:#27323c;
+  --fg:#d7e2ea; --dim:#8a9aa8; --accent:#4ea1ff; --ok:#3ecf8e; --warn:#e0b44a; --err:#ef6b6b;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 ui-sans-serif,system-ui,"Segoe UI","Microsoft YaHei",sans-serif}
+a{color:var(--accent);text-decoration:none}
+header{display:flex;align-items:center;gap:14px;padding:12px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:9}
+header h1{margin:0;font-size:16px;font-weight:600;letter-spacing:.2px}
+header .ver{color:var(--dim);font-size:12px}
+header .spacer{flex:1}
+header input,header button{font:inherit}
+main{padding:16px 18px 40px;display:grid;gap:14px;grid-template-columns:repeat(12,1fr)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card h2{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.6px;display:flex;align-items:center;gap:8px}
+.card h2 .tag{font-size:11px;color:var(--bg);background:var(--accent);border-radius:4px;padding:1px 6px;text-transform:none;letter-spacing:0}
+.col12{grid-column:span 12}.col6{grid-column:span 6}.col4{grid-column:span 4}.col3{grid-column:span 3}
+@media(max-width:1100px){.col6,.col4,.col3{grid-column:span 12}}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px}
+.kv b{color:var(--dim);font-weight:500;white-space:nowrap}
+.kv span{text-align:right;font-variant-numeric:tabular-nums}
+.bar{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden;margin-top:6px}
+.bar > i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#7fd0ff)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--dim);font-weight:500}
+td.mono,pre,textarea,input,select{font-family:ui-monospace,SFMono-Regular,Consolas,"Cascadia Mono",monospace}
+input,select,textarea{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:13px;width:100%}
+textarea{resize:vertical;min-height:70px}
+button{background:var(--accent);color:#04121f;border:0;border-radius:7px;padding:7px 12px;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--fg);border:1px solid var(--line);font-weight:500}
+button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:grid;gap:10px;grid-template-columns:repeat(6,1fr)}
+.row2{display:flex;gap:10px;align-items:center}
+.field label{display:block;font-size:12px;color:var(--dim);margin-bottom:4px}
+pre{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;max-height:340px;margin:8px 0 0;font-size:12px}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--line);font-size:11px;color:var(--dim)}
+.pill.ok{color:var(--ok);border-color:#245c46}.pill.err{color:var(--err);border-color:#5c2626}
+.hit{border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin-bottom:8px;background:var(--panel2)}
+.hit .k{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--accent)}
+.hit .s{float:right;font-variant-numeric:tabular-nums;color:var(--dim);font-size:12px}
+.hit .t{margin-top:3px;font-size:13px}
+.hit em{font-style:normal;background:#2b4a2f;color:#a8f0bb;border-radius:3px;padding:0 2px}
+.hit .m{margin-top:6px;font-size:11px;color:var(--dim)}
+.muted{color:var(--dim);font-size:12px}
+.right{text-align:right}
+.err{color:var(--err)}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tab{padding:5px 11px;border-radius:7px;border:1px solid var(--line);background:transparent;color:var(--dim);font-weight:500}
+.tab.on{background:var(--panel2);color:var(--fg);border-color:var(--accent)}
+.hidden{display:none!important}
+footer{padding:10px 18px;color:var(--dim);font-size:12px;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<header>
+  <h1>searchd 管理台</h1>
+  <span class="ver" id="ver"></span>
+  <span class="spacer"></span>
+  <label class="muted" for="token">token</label>
+  <input id="token" placeholder="服务开启鉴权时填写" style="width:220px" autocomplete="off">
+  <button class="ghost" id="saveToken">保存</button>
+  <button id="refresh">刷新</button>
+</header>
+
+<main>
+  <!-- 资源占用 -->
+  <section class="card col12">
+    <h2>资源占用 <span class="tag" id="uptimeTag">—</span></h2>
+    <div class="row">
+      <div class="field"><label>堆分配 (heap_alloc)</label><div class="kv"><span id="mHeapAlloc" class="right">—</span></div></div>
+      <div class="field"><label>堆占用 (heap_inuse)</label><div class="kv"><span id="mHeapInuse" class="right">—</span></div></div>
+      <div class="field"><label>堆系统 (heap_sys)</label><div class="kv"><span id="mHeapSys" class="right">—</span></div></div>
+      <div class="field"><label>进程系统 (sys)</label><div class="kv"><span id="mSys" class="right">—</span></div></div>
+      <div class="field"><label>GC 次数</label><div class="kv"><span id="mNumGC" class="right">—</span></div></div>
+      <div class="field"><label>goroutines</label><div class="kv"><span id="mGoroutines" class="right">—</span></div></div>
+    </div>
+    <div class="bar" title="heap_alloc / next_gc"><i id="heapBar" style="width:0%"></i></div>
+    <div class="muted" id="gcHint" style="margin-top:6px">—</div>
+  </section>
+
+  <!-- 磁盘 -->
+  <section class="card col6">
+    <h2>磁盘占用 <span class="tag" id="diskTotal">—</span></h2>
+    <div class="kv" id="diskKV">—</div>
+    <pre id="diskPre" class="hidden"></pre>
+  </section>
+
+  <!-- 运行时 -->
+  <section class="card col6">
+    <h2>运行时</h2>
+    <div class="kv" id="runtimeKV">—</div>
+    <div class="muted" id="runtimeHint" style="margin-top:8px">—</div>
+  </section>
+
+  <!-- 索引 -->
+  <section class="card col12">
+    <h2>索引 <span class="tag" id="ixCount">0</span></h2>
+    <div class="row2" style="margin-bottom:10px">
+      <select id="ixSelect" style="max-width:280px"></select>
+      <button class="ghost" id="ixLoad">读取 schema / stats</button>
+      <button class="ghost" id="ixRebuild">重建索引</button>
+      <button class="ghost" id="ixReloadSuggest">重建联想</button>
+      <span class="muted" id="ixMsg"></span>
+    </div>
+    <div class="row">
+      <div class="field"><label>文档数</label><span id="ixDocs" class="right">—</span></div>
+      <div class="field"><label>存活文档</label><span id="ixLive" class="right">—</span></div>
+      <div class="field"><label>内存表文档</label><span id="ixMem" class="right">—</span></div>
+      <div class="field"><label>段数</label><span id="ixSegs" class="right">—</span></div>
+      <div class="field"><label>next_version</label><span id="ixVer" class="right">—</span></div>
+      <div class="field"><label>待清理 WAL</label><span id="ixWal" class="right">—</span></div>
+    </div>
+    <div class="tabs" style="margin-top:12px">
+      <button class="tab on" data-pane="paneSchema">schema</button>
+      <button class="tab" data-pane="paneSegs2">段</button>
+      <button class="tab" data-pane="paneJson">原始 JSON</button>
+    </div>
+    <div id="paneSchema"><table><thead><tr><th>字段</th><th>id</th><th>可检索</th><th>存储</th><th>位置</th><th>多值</th><th>权重</th><th>分析器</th></tr></thead><tbody id="schemaBody"><tr><td colspan="8" class="muted">选择索引后加载</td></tr></tbody></table></div>
+    <div id="paneSegs2" class="hidden"><table><thead><tr><th>段</th><th>文档</th><th>存活</th><th>体积</th></tr></thead><tbody id="segBody"><tr><td colspan="4" class="muted">—</td></tr></tbody></table></div>
+    <div id="paneJson" class="hidden"><pre id="ixJson">—</pre></div>
+  </section>
+
+  <!-- 搜索调试 -->
+  <section class="card col12">
+    <h2>搜索调试</h2>
+    <div class="row">
+      <div class="field" style="grid-column:span 2"><label>查询 q（支持 +必含 -排除 field:词 "短语"）</label><input id="q" value="泛型" placeholder="例如：泛型 或 topic:Go泛型编程实战"></div>
+      <div class="field"><label>fields（逗号分隔，可空）</label><input id="qFields" placeholder="title,content"></div>
+      <div class="field"><label>sort</label><select id="qSort"><option value="score">score</option><option value="rel">rel</option><option value="time">time</option><option value="order">order</option><option value="freq">freq</option></select></div>
+      <div class="field"><label>page / size</label><div class="row2"><input id="qPage" value="1" style="width:80px"><input id="qSize" value="10" style="width:80px"></div></div>
+      <div class="field"><label>权重覆盖</label><div class="row2"><input id="qWorder" placeholder="w_order" style="width:100px"><input id="qWtime" placeholder="w_time" style="width:100px"></div></div>
+    </div>
+    <div class="row2" style="margin-top:10px;flex-wrap:wrap">
+      <label class="muted"><input type="checkbox" id="qHighlight" style="width:auto"> 高亮</label>
+      <label class="muted"><input type="checkbox" id="qPositions" style="width:auto"> 位置 matches</label>
+      <label class="muted"><input type="checkbox" id="qWithFields" style="width:auto"> 返回原文</label>
+      <input id="qHlFields" placeholder="hl_fields（可空）" style="width:200px">
+      <button id="qRun">查询</button>
+      <span class="muted" id="qMsg"></span>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <div class="col6" style="grid-column:span 6"><div id="qHits"></div></div>
+      <div style="grid-column:span 6"><pre id="qJson">—</pre></div>
+    </div>
+  </section>
+
+  <!-- 文档 / 位置 / 联想 -->
+  <section class="card col4">
+    <h2>文档查看</h2>
+    <div class="field"><label>key</label><input id="docKey" placeholder="001-Go泛型编程实战v2.md"></div>
+    <div class="field" style="margin-top:8px"><label>include_fields（可空）</label><input id="docInclude" placeholder="title"></div>
+    <div class="row2" style="margin-top:8px"><button id="docGet">读取</button><span class="muted" id="docMsg"></span></div>
+    <pre id="docJson">—</pre>
+  </section>
+
+  <section class="card col4">
+    <h2>位置（B 端点）</h2>
+    <div class="field"><label>terms（逗号分隔）</label><input id="tpTerms" placeholder="泛,类型"></div>
+    <div class="field" style="margin-top:8px"><label>fields（可空）</label><input id="tpFields" placeholder="title,content"></div>
+    <div class="row2" style="margin-top:8px"><button id="tpRun">查询位置</button><span class="muted" id="tpMsg"></span></div>
+    <pre id="tpJson">—</pre>
+  </section>
+
+  <section class="card col4">
+    <h2>联想</h2>
+    <div class="field"><label>q</label><input id="sgQ" placeholder="泛 / faxian / fx"></div>
+    <div class="row2" style="margin-top:8px">
+      <div class="field"><label>size</label><input id="sgSize" value="10"></div>
+      <div class="field"><label>type</label><select id="sgType"><option value="">auto</option><option value="term">term</option><option value="pinyin">pinyin</option></select></div>
+    </div>
+    <div class="field" style="margin-top:8px"><label>fields（可空）</label><input id="sgFields" placeholder="title"></div>
+    <div class="row2" style="margin-top:8px"><button id="sgRun">联想</button><span class="muted" id="sgMsg"></span></div>
+    <table style="margin-top:8px"><thead><tr><th>词条</th><th class="right">df</th><th>字段</th></tr></thead><tbody id="sgBody"><tr><td colspan="3" class="muted">—</td></tr></tbody></table>
+  </section>
+</main>
+
+<footer>searchd 管理台 · 前端单文件、无外部依赖 · 数据来自本服务 /v1 接口</footer>
+
+<script>
+(function(){
+  "use strict";
+  var BASE = "";
+  var token = localStorage.getItem("searchd_token") || "";
+  var currentIndex = "";
+
+  function $(id){ return document.getElementById(id); }
+  function esc(s){
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
+      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+    });
+  }
+  function bytes(n){
+    n = Number(n||0);
+    if (n < 1024) return n + " B";
+    var u = ["KB","MB","GB","TB"], i = -1;
+    do { n /= 1024; i++; } while (n >= 1024 && i < u.length-1);
+    return n.toFixed(n < 10 ? 1 : 0) + " " + u[i];
+  }
+  function ms(n){ return Number(n||0) >= 1000 ? (Number(n)/1000).toFixed(1)+" s" : Number(n).toFixed(1)+" ms"; }
+  function dur(msv){
+    var s = Math.floor(msv/1000), m = Math.floor(s/60), h = Math.floor(m/60), d = Math.floor(h/24);
+    if (d) return d+"d "+ (h%24)+"h";
+    if (h) return h+"h "+(m%60)+"m";
+    if (m) return m+"m "+(s%60)+"s";
+    return s+"s";
+  }
+  function headers(){
+    var h = {"Content-Type":"application/json"};
+    if (token) h["Authorization"] = "Bearer " + token;
+    return h;
+  }
+  function api(path, opts){
+    opts = opts || {};
+    opts.headers = headers();
+    return fetch(BASE + path, opts).then(function(r){
+      return r.text().then(function(t){
+        var body = null;
+        try { body = JSON.parse(t); } catch(e){}
+        if (!r.ok) {
+          var msg = (body && body.msg) ? body.msg : ("HTTP " + r.status);
+          throw new Error(msg);
+        }
+        return body;
+      });
+    });
+  }
+  function setMsg(id, text, bad){
+    var el = $(id); if (!el) return;
+    el.textContent = text || "";
+    el.className = bad ? "err" : "muted";
+  }
+  function q2s(params){
+    var p = [];
+    Object.keys(params).forEach(function(k){
+      var v = params[k];
+      if (v === "" || v == null) return;
+      p.push(encodeURIComponent(k) + "=" + encodeURIComponent(v));
+    });
+    return p.length ? ("?" + p.join("&")) : "";
+  }
+
+  // ---------- 概览：资源 / 磁盘 / 运行时 / 索引清单 ----------
+  function loadOverview(){
+    api("/admin/api/overview").then(function(res){
+      var d = res.data || {};
+      $("ver").textContent = d.version || "";
+      $("uptimeTag").textContent = "已运行 " + dur(d.uptime_ms || 0);
+
+      var mem = d.memory || {};
+      $("mHeapAlloc").textContent = (mem.heap_alloc_mb||0).toFixed(1) + " MB";
+      $("mHeapInuse").textContent = (mem.heap_inuse_mb||0).toFixed(1) + " MB";
+      $("mHeapSys").textContent   = (mem.heap_sys_mb||0).toFixed(1) + " MB";
+      $("mSys").textContent       = (mem.sys_mb||0).toFixed(1) + " MB";
+      $("mNumGC").textContent     = String(mem.num_gc||0);
+      $("mGoroutines").textContent= String(mem.goroutines||0);
+      var pct = 0;
+      if (mem.next_gc_mb > 0) { pct = Math.min(100, Math.round((mem.heap_alloc_mb/mem.next_gc_mb)*100)); }
+      $("heapBar").style.width = pct + "%";
+      $("gcHint").textContent = "heap_alloc / next_gc = " + pct + "%（接近 100% 时会触发 GC）"
+        + " · total_alloc " + (mem.total_alloc_mb||0).toFixed(0) + " MB";
+
+      var rt = d.runtime || {};
+      $("runtimeKV").innerHTML =
+        row("Go 版本", rt.go_version) +
+        row("NumCPU / GOMAXPROCS", (rt.num_cpu||0) + " / " + (rt.gomaxprocs||0)) +
+        row("goroutines", rt.goroutines) +
+        row("GC 次数 / 距上次", (rt.num_gc||0) + " / " + ms(rt.last_gc_ms_ago||0)) +
+        row("GOGC / GOMEMLIMIT", (rt.gc_percent||0) + " / " + ((rt.memory_limit_mb||0) ? rt.memory_limit_mb + " MB" : "不限"));
+      $("runtimeHint").textContent = "GOGC 越小堆越紧凑但 GC 更频繁；GOMEMLIMIT 设得过紧会导致 GC 饥饿拖慢写入。";
+
+      var disk = d.disk || {};
+      $("diskTotal").textContent = bytes(disk.total_bytes);
+      var rows = "";
+      (disk.indices || []).forEach(function(ix){
+        rows += "<tr><td class='mono'>"+esc(ix.name)+"</td><td class='right'>"+bytes(ix.total_bytes)+"</td>"
+              + "<td class='right'>"+bytes(ix.segments_bytes)+"</td><td class='right'>"+bytes(ix.wal_bytes)+"</td>"
+              + "<td class='right'>"+bytes(ix.docstore_bytes)+"</td><td class='right'>"+bytes(ix.postings_bytes)+"</td>"
+              + "<td class='right'>"+(ix.segments||[]).length+"</td></tr>";
+      });
+      $("diskKV").innerHTML = "<table><thead><tr><th>索引</th><th class='right'>总计</th><th class='right'>段</th>"
+        + "<th class='right'>WAL</th><th class='right'>原文</th><th class='right'>倒排</th><th class='right'>段数</th></tr></thead><tbody>"
+        + (rows || "<tr><td colspan='7' class='muted'>暂无索引</td></tr>") + "</tbody></table>"
+        + "<div class='muted' style='margin-top:6px'>数据目录：" + esc(disk.data_path||"") + "</div>";
+
+      var list = d.indices || [];
+      $("ixCount").textContent = String(list.length);
+      var sel = $("ixSelect");
+      var keep = sel.value;
+      sel.innerHTML = list.map(function(n){ return "<option value='"+esc(n)+"'>"+esc(n)+"</option>"; }).join("");
+      if (keep && list.indexOf(keep) >= 0) sel.value = keep;
+      if (!currentIndex && sel.value) { currentIndex = sel.value; }
+      if (currentIndex && list.indexOf(currentIndex) >= 0) sel.value = currentIndex;
+      if (d.auth) { setMsg("ixMsg", "服务已开启鉴权：请先在右上角填 token"); }
+      if (sel.value) loadIndex(sel.value);
+    }).catch(function(e){
+      setMsg("ixMsg", "概览加载失败：" + e.message, true);
+    });
+  }
+  function row(k, v){
+    return "<div class='kv'><b>"+esc(k)+"</b><span>"+esc(v)+"</span></div>";
+  }
+
+  // ---------- 索引详情 ----------
+  function loadIndex(name){
+    if (!name) return;
+    currentIndex = name;
+    api("/v1/indices/" + encodeURIComponent(name)).then(function(res){
+      var d = res.data || {};
+      var st = d.stats || {};
+      $("ixDocs").textContent = st.docs;
+      $("ixLive").textContent = st.live_docs;
+      $("ixMem").textContent  = st.mem_docs;
+      $("ixSegs").textContent = st.segments;
+      $("ixVer").textContent  = st.next_version;
+      $("ixWal").textContent  = st.pending_wal;
+      var sch = d.schema || {};
+      var body = "";
+      (sch.fields || []).forEach(function(f){
+        body += "<tr><td class='mono'>"+esc(f.name)+"</td><td>"+f.id+"</td><td>"+yn(f.index)+"</td>"
+             + "<td>"+yn(f.store)+"</td><td>"+yn(f.positions)+"</td><td>"+yn(f.multi_value)+"</td>"
+             + "<td class='right'>"+f.weight+"</td><td>"+esc(f.analyzer)+"</td></tr>";
+      });
+      $("schemaBody").innerHTML = body || "<tr><td colspan='8' class='muted'>无字段</td></tr>";
+      $("ixJson").textContent = JSON.stringify(d, null, 2);
+      setMsg("ixMsg", "已加载 " + name);
+      loadSegments(name);
+    }).catch(function(e){ setMsg("ixMsg", "索引加载失败：" + e.message, true); });
+  }
+  function yn(v){ return v ? "<span class='pill ok'>是</span>" : "<span class='pill'>否</span>"; }
+
+  function loadSegments(name){
+    // 段信息来自 overview 的 disk.indices[].segments
+    api("/admin/api/overview").then(function(res){
+      var disk = (res.data||{}).disk || {};
+      var ix = (disk.indices||[]).filter(function(x){ return x.name === name; })[0];
+      var rows = "";
+      if (ix && ix.segments) {
+        ix.segments.forEach(function(s){
+          rows += "<tr><td class='mono'>"+esc(s.dir)+"</td><td class='right'>"+s.max_doc+"</td>"
+               + "<td class='right'>"+s.live_docs+"</td><td class='right'>"+bytes(s.bytes)+"</td></tr>";
+        });
+      }
+      $("segBody").innerHTML = rows || "<tr><td colspan='4' class='muted'>无段（数据都在内存表）</td></tr>";
+    });
+  }
+
+  // ---------- 搜索 ----------
+  function runSearch(){
+    if (!currentIndex) { setMsg("qMsg", "请先选择索引", true); return; }
+    var params = {
+      q: $("q").value,
+      fields: $("qFields").value,
+      sort: $("qSort").value,
+      page: $("qPage").value,
+      size: $("qSize").value
+    };
+    if ($("qHighlight").checked) params.highlight = "true";
+    if ($("qPositions").checked) params.positions = "true";
+    if ($("qWithFields").checked) params.with_fields = "true";
+    if ($("qHlFields").value) params.hl_fields = $("qHlFields").value;
+    if ($("qWorder").value) params.w_order = $("qWorder").value;
+    if ($("qWtime").value) params.w_time = $("qWtime").value;
+
+    setMsg("qMsg", "查询中…");
+    api("/v1/indices/" + encodeURIComponent(currentIndex) + "/search" + q2s(params)).then(function(res){
+      var d = res.data || {};
+      setMsg("qMsg", "命中 " + d.total + " 条，耗时 " + ms(d.took_ms) + "（本页 " + (d.hits||[]).length + " 条）");
+      $("qJson").textContent = JSON.stringify(res, null, 2);
+      var html = "";
+      (d.hits||[]).forEach(function(h){
+        var title = pickText(h, params);
+        html += "<div class='hit'><span class='s'>"+ (h.score!=null? h.score.toFixed(3):"") +"</span>"
+             +  "<span class='k'>"+esc(h.key)+"</span>"
+             +  (title ? "<div class='t'>"+title+"</div>" : "")
+             +  "<div class='m'>rel="+ (h.rel_score!=null? h.rel_score.toFixed(3):"—")
+             +  " · order="+ (h.order_int!=null? h.order_int:"—")
+             +  " · ts="+ (h.timestamp||0)
+             +  ((h.matches&&h.matches.length) ? " · matches="+h.matches.length : "") +"</div></div>";
+      });
+      $("qHits").innerHTML = html || "<div class='muted'>无命中</div>";
+    }).catch(function(e){ setMsg("qMsg", "查询失败：" + e.message, true); });
+  }
+  // 优先显示高亮片段，其次显示 stored 原文，最后什么都不显示
+  function pickText(h, params){
+    if (h.highlight) {
+      var keys = Object.keys(h.highlight);
+      for (var i=0;i<keys.length;i++){
+        var v = h.highlight[keys[i]];
+        if (Array.isArray(v)) v = v.join(" ｜ ");
+        if (v) return "<span class='muted'>"+esc(keys[i])+": </span>"+ sanitizeHl(v);
+      }
+    }
+    if (h.fields) {
+      var fk = Object.keys(h.fields);
+      if (fk.length) {
+        var v2 = h.fields[fk[0]];
+        if (Array.isArray(v2)) v2 = v2.join(" ｜ ");
+        return "<span class='muted'>"+esc(fk[0])+": </span>"+esc(String(v2).slice(0,300));
+      }
+    }
+    return "";
+  }
+  // 高亮片段里只有 <em> 是我们自己注入的，其余已转义；这里把 &lt;em&gt; 换成真标签
+  function sanitizeHl(s){
+    var out = esc(s);
+    out = out.replace(/&lt;em&gt;/g, "<em>").replace(/&lt;\/em&gt;/g, "</em>");
+    return out;
+  }
+
+  // ---------- 文档 / 位置 ----------
+  function getDoc(){
+    if (!currentIndex) { setMsg("docMsg", "请先选择索引", true); return; }
+    var key = $("docKey").value.trim();
+    if (!key) { setMsg("docMsg", "请输入 key", true); return; }
+    var p = {};
+    if ($("docInclude").value) p.include_fields = $("docInclude").value;
+    api("/v1/indices/" + encodeURIComponent(currentIndex) + "/docs/" + encodeURIComponent(key) + q2s(p))
+      .then(function(res){ $("docJson").textContent = JSON.stringify(res, null, 2); setMsg("docMsg", "ok"); })
+      .catch(function(e){ setMsg("docMsg", "读取失败：" + e.message, true); });
+  }
+  function runTerms(){
+    if (!currentIndex) { setMsg("tpMsg", "请先选择索引", true); return; }
+    var key = $("docKey").value.trim();
+    if (!key) { setMsg("tpMsg", "先在上方填 key", true); return; }
+    var p = { terms: $("tpTerms").value };
+    if ($("tpFields").value) p.fields = $("tpFields").value;
+    api("/v1/indices/" + encodeURIComponent(currentIndex) + "/docs/" + encodeURIComponent(key) + "/terms" + q2s(p))
+      .then(function(res){
+        var m = (res.data||{}).matches || [];
+        setMsg("tpMsg", m.length + " 条位置记录");
+        $("tpJson").textContent = JSON.stringify(res, null, 2);
+      })
+      .catch(function(e){ setMsg("tpMsg", "查询失败：" + e.message, true); });
+  }
+
+  // ---------- 联想 ----------
+  function runSuggest(){
+    if (!currentIndex) { setMsg("sgMsg", "请先选择索引", true); return; }
+    var p = { q: $("sgQ").value, size: $("sgSize").value, type: $("sgType").value, fields: $("sgFields").value };
+    api("/v1/indices/" + encodeURIComponent(currentIndex) + "/suggest" + q2s(p)).then(function(res){
+      var d = res.data || {};
+      var items = d.items || [];
+      setMsg("sgMsg", "mode=" + (d.mode||"") + " · " + items.length + " 条 · stale " + (d.stale_ms||0) + " ms");
+      var rows = "";
+      items.forEach(function(it){
+        rows += "<tr><td class='mono'>"+esc(it.text)+"</td><td class='right'>"+it.df+"</td>"
+             + "<td class='muted'>"+esc((it.fields||[]).join(", "))+"</td></tr>";
+      });
+      $("sgBody").innerHTML = rows || "<tr><td colspan='3' class='muted'>无候选</td></tr>";
+    }).catch(function(e){ setMsg("sgMsg", "联想失败：" + e.message, true); });
+  }
+
+  // ---------- 操作 ----------
+  function rebuild(){
+    if (!currentIndex || !confirm("确认重建索引 " + currentIndex + "？会重新分析全部原文")) return;
+    setMsg("ixMsg", "重建中…");
+    api("/v1/indices/" + encodeURIComponent(currentIndex) + "/rebuild", {method:"POST"})
+      .then(function(res){ setMsg("ixMsg", "重建完成：" + JSON.stringify((res.data||{}))); loadIndex(currentIndex); })
+      .catch(function(e){ setMsg("ixMsg", "重建失败：" + e.message, true); });
+  }
+  function reloadSuggest(){
+    if (!currentIndex) return;
+    api("/v1/indices/" + encodeURIComponent(currentIndex) + "/suggest/reload", {method:"POST"})
+      .then(function(){ setMsg("ixMsg", "联想索引已重建"); })
+      .catch(function(e){ setMsg("ixMsg", "重建联想失败：" + e.message, true); });
+  }
+
+  // ---------- 事件绑定 ----------
+  $("token").value = token;
+  $("saveToken").onclick = function(){
+    token = $("token").value.trim();
+    localStorage.setItem("searchd_token", token);
+    setMsg("ixMsg", token ? "token 已保存" : "已清空 token");
+    loadOverview();
+  };
+  $("refresh").onclick = loadOverview;
+  $("ixSelect").onchange = function(){ loadIndex(this.value); };
+  $("ixLoad").onclick = function(){ loadIndex($("ixSelect").value); };
+  $("ixRebuild").onclick = rebuild;
+  $("ixReloadSuggest").onclick = reloadSuggest;
+  $("qRun").onclick = runSearch;
+  $("docGet").onclick = getDoc;
+  $("tpRun").onclick = runTerms;
+  $("sgRun").onclick = runSuggest;
+
+  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function(t){
+    t.onclick = function(){
+      Array.prototype.forEach.call(document.querySelectorAll(".tab"), function(x){ x.classList.remove("on"); });
+      t.classList.add("on");
+      ["paneSchema","paneSegs2","paneJson"].forEach(function(id){ $(id).classList.add("hidden"); });
+      $(t.dataset.pane).classList.remove("hidden");
+    };
+  });
+
+  loadOverview();
+  setInterval(loadOverview, 15000);
+})();
+</script>
+</body>
+</html>

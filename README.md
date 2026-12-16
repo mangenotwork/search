@@ -1,6 +1,6 @@
 # searchd — 轻量级倒排搜索服务
 
-`v1.0.0` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
+`v1.0.1` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
 
 单机、单二进制、零外部依赖的全文搜索服务。面向 **100 万以内**数据：输入 `key` + 动态字段（title/author/content/tags…），
 返回关键词命中的 `key`、相关性得分、命中位置与服务端高亮，并支持**词项前缀 / 拼音 / 首字母联想**。
@@ -182,6 +182,25 @@ searchd rebuild -config config.yaml -index news
 searchd snapshot -config config.yaml -index news -out ./snap-news
 searchd restore -snapshot ./snap-news -data ./data -index news
 ```
+
+## 4.1 Web 管理台
+
+浏览器打开 **`http://127.0.0.1:18888/admin`**（页面内嵌在二进制里，无需额外部署、无外部依赖）。
+
+| 区块 | 能做什么 |
+|---|---|
+| 资源占用 | heap_alloc/inuse/sys、GC 次数与距上次 GC、goroutines，`heap_alloc/next_gc` 进度条 |
+| 磁盘占用 | 数据目录总量、每个索引的「总计/段/WAL/原文/倒排/段数」、段级明细 |
+| 运行时 | Go 版本、NumCPU/GOMAXPROCS、GC 次数、GOGC 与 GOMEMLIMIT |
+| 索引 | schema 表、stats、段列表、原始 JSON；重建索引 / 重建联想 |
+| 搜索调试 | 查询语法、fields、sort、分页、高亮/位置/原文、权重覆盖；结果含高亮片段与原始 JSON |
+| 文档 / 位置 | 按 key 读取 stored 字段；按 key+terms 查 `matches`（B 端点） |
+| 联想 | q/size/type/fields，展示候选 `df` 与命中字段 |
+
+- 页面本身**免鉴权**且不含任何数据；它调用的 `/admin/api/overview` 与 `/v1/*` **仍需 token**。
+  服务开启鉴权时，在页面右上角填入 token（保存在浏览器 localStorage），之后请求自动带上。
+- 概览每 15 秒自动刷新，只读接口，开销很小。
+- 概览接口也可直接用：`curl -H 'Authorization: Bearer <token>' http://127.0.0.1:18888/admin/api/overview`
 
 ## 5. 配置
 
