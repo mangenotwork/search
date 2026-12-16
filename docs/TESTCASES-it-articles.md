@@ -1,4 +1,4 @@
-# 知识文章语料 — 接口测试用例（手动评估版）
+﻿# 知识文章语料 — 接口测试用例（手动评估版）
 
 本文件对 `D:\知识文章\知识文章` 下全部文章导入后的 `searchd` 服务做**全接口覆盖测试**。
 每条用例给出：目的、可直接复制的请求、预期结果、以及本轮已实测到的真实返回（用于对照）。
@@ -44,8 +44,8 @@ curl.exe -s -G "http://127.0.0.1:18888/v1/indices/it-articles/search" --data-url
 
 | # | 用例 | 请求 | 预期 | 实测 |
 |---|---|---|---|---|
-| 1.1 | 健康检查 | `curl.exe http://127.0.0.1:18888/healthz` | HTTP 200，`status=ok`，含 `version/uptime_ms/indices/disk_writable` | ✅ 返回 `{"status":"ok","version":"v1.0.0","uptime_ms":...,"indices":["it-articles"],"disk_writable":true}`（**裸响应，不带 code/msg 信封**） |
-| 1.2 | 根路径 | `curl.exe http://127.0.0.1:18888/` | HTTP 200，服务名与版本 | ✅ `data={"service":"searchd","version":"v1.0.0","docs":"/healthz"}` |
+| 1.1 | 健康检查 | `curl.exe http://127.0.0.1:18888/healthz` | HTTP 200，`status=ok`，含 `version/uptime_ms/indices/disk_writable` | ✅ 返回 `{"status":"ok","version":"v1.0.1","uptime_ms":...,"indices":["it-articles"],"disk_writable":true}`（**裸响应，不带 code/msg 信封**） |
+| 1.2 | 根路径 | `curl.exe http://127.0.0.1:18888/` | HTTP 200，服务名与版本 | ✅ `data={"service":"searchd","version":"v1.0.1","docs":"/healthz"}` |
 | 1.3 | 索引列表 | `curl.exe http://127.0.0.1:18888/v1/indices` | `data.indices` 含 `it-articles` | ✅ |
 | 1.4 | 索引统计 | `curl.exe http://127.0.0.1:18888/v1/indices/it-articles/stats` | `stats.docs=430`、`live_docs=430`、`segments=1`；`memory` 含 heap 指标 | ✅ `{"docs":430,"live_docs":430,"mem_docs":0,"segments":1}` |
 | 1.5 | 索引详情 | `curl.exe http://127.0.0.1:18888/v1/indices/it-articles` | 含 `schema.fields` 与 `schema.default_fields` | ✅ 字段 `content,file_type,path,title,topic,version`，默认 `title,content` |

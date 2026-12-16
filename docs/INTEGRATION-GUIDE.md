@@ -1,0 +1,1022 @@
+# searchd 对接开发指南
+
+> 面向**开发人员**。读完这份文档，你可以独立完成：建索引 → 导入数据 → 实现搜索/高亮/联想 → 上线运维。
+> 文档对应版本：**v1.0.1**。服务地址示例统一用 `http://127.0.0.1:18888`。
+>
+> 想给 AI 用的版本见 [skill/searchd/SKILL.md](../skill/searchd/SKILL.md)；
+> 全量接口用例见 [TESTCASES-it-articles.md](TESTCASES-it-articles.md)。
+
+---
+
+## 目录
+
+1. [5 分钟跑通](#1-5-分钟跑通)
+2. [核心概念](#2-核心概念)
+3. [设计你的索引](#3-设计你的索引)
+4. [写入数据](#4-写入数据)
+5. [实现搜索](#5-实现搜索)
+6. [实现联想](#6-实现联想)
+7. [后端封装](#7-后端封装)
+8. [前端接入](#8-前端接入)
+9. [数据同步与运维](#9-数据同步与运维)
+10. [性能与容量](#10-性能与容量)
+11. [错误码与排错](#11-错误码与排错)
+12. [上线检查清单](#12-上线检查清单)
+13. [附录：API 速查](#13-附录api-速查)
+
+---
+
+## 1. 5 分钟跑通
+
+### 1.1 启动服务
+
+```bash
+# 单二进制，无外部依赖
+./searchd -config config.yaml
+
+# 或 Docker
+docker run -d -p 18888:18888 -v searchd-data:/data --name searchd searchd
+```
+
+确认活着：
+
+```bash
+curl http://127.0.0.1:18888/healthz
+# {"status":"ok","version":"v1.0.1","uptime_ms":1234,"indices":[],"disk_writable":true}
+```
+
+> `/healthz` 是**裸响应**，没有 `code/msg/data` 信封。其它接口都是统一信封，别用同一个解析器。
+
+### 1.2 建索引
+
+```bash
+curl -X PUT http://127.0.0.1:18888/v1/indices/blog \
+  -H 'Content-Type: application/json' -d '{
+  "dynamic": true,
+  "default_fields": ["title", "content"],
+  "fields": {
+    "title":   {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
+    "content": {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
+    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "category":{"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
+    "cover":   {"indexed":false,"stored":true}
+  }
+}'
+# {"code":0,"msg":"ok","data":{"name":"blog","created":true}}
+```
+
+### 1.3 写两篇文档
+
+```bash
+curl -X PUT http://127.0.0.1:18888/v1/indices/blog/docs/post-1 \
+  -H 'Content-Type: application/json' -d '{
+  "url": "https://blog.example.com/posts/go-generics",
+  "order_int": 0.9,
+  "timestamp": 1765400000,
+  "fields": {
+    "title": "Go 泛型编程实战",
+    "content": "泛型的类型参数与约束是 Go 1.18 引入的核心能力。",
+    "tags": ["Go", "泛型"],
+    "category": "技术"
+  }
+}'
+# {"code":0,"data":{"key":"post-1","result":"created"}}
+
+curl -X PUT http://127.0.0.1:18888/v1/indices/blog/docs/post-2 \
+  -H 'Content-Type: application/json' -d '{
+  "url": "https://blog.example.com/posts/redis-client",
+  "timestamp": 1765500000,
+  "fields": {
+    "title": "Redis 客户端封装",
+    "content": "连接池、超时与命令封装实践。",
+    "tags": ["Redis"],
+    "category": "技术"
+  }
+}'
+```
+
+### 1.4 搜一下
+
+```bash
+curl -s -G "http://127.0.0.1:18888/v1/indices/blog/search" \
+  --data-urlencode "q=泛型" \
+  --data-urlencode "highlight=true" \
+  --data-urlencode "with_fields=true"
+```
+
+返回（简化）：
+
+```json
+{"code":0,"msg":"ok","request_id":"...","data":{
+  "total":1,"page":1,"size":10,"took_ms":0.4,
+  "hits":[{
+    "key":"post-1","url":"https://blog.example.com/posts/go-generics",
+    "score":9.31,"rel_score":9.31,"order_int":0.9,"timestamp":1765400000,
+    "fields":{"title":["Go 泛型编程实战"],"tags":["Go","泛型"],"category":["技术"]},
+    "highlight":{"title":"Go <em>泛型</em>编程实战",
+                 "content":"<em>泛型</em>的类型参数与约束是 Go 1.18 引入的核心能力。"}
+  }]}
+}
+```
+
+到这里链路就通了。剩下的是把这四步产品化。
+
+---
+
+## 2. 核心概念
+
+| 概念 | 一句话解释 | 你需要关心什么 |
+|---|---|---|
+| **索引（Index）** | 一个独立的检索库，用名字区分（`blog`、`docs`） | 一个业务域一个索引，不要混用 |
+| **文档（Document）** | 一条被检索的记录 | 一条文档 = 一个 `key` |
+| **key** | 文档的唯一标识，**由你提供** | 用业务主键（`post-123`），不要用会变的标题 |
+| **字段（Field）** | 文档里的可检索/可展示属性 | 字段名你自己定，但必须在 schema 里声明 |
+| **schema** | 字段清单 + 每个字段的属性 | 建索引时一次性定，改动代价大（见 §3.4） |
+| **analyzer** | 字段的分词方式 | 中文正文用 `zh`，精确匹配字段用 `keyword` |
+| **相关性分（rel_score）** | BM25 算出的文本相关程度 | 决定"谁更相关" |
+| **业务分（order_int）** | 你给的排序权重（置顶/推荐） | 默认不参与排序，需要显式开启（见 §5.7） |
+| **位置（positions）** | 命中词在文档中的偏移 | 用于高亮和"这个词出现在哪" |
+| **段（Segment）** | 内部存储单元，对你是透明的 | 只有看 `/stats` 的 `segments` 时才需要关心 |
+
+### 它不是什么
+
+- **不是数据库**：只返回 `key` 和 stored 字段，业务数据仍以你的库为准。
+- **不是 Elasticsearch**：没有 DSL、没有聚合、没有向量、没有数值范围查询。
+- **不是分布式**：单机单实例，一个数据目录只能起一个进程。
+- **不支持深翻页**：最多翻到第 10000 条（见 §5.4）。
+
+---
+
+## 3. 设计你的索引
+
+### 3.1 字段属性怎么选
+
+| 属性 | 默认 | 什么时候要改 |
+|---|---|---|
+| `indexed` | true | 纯展示字段（封面图、原始 HTML）设 `false`，不进倒排更省空间 |
+| `stored` | true | 只要检索不要原文可设 `false`；**但 `rebuild` 要求 indexed 字段都 stored** |
+| `positions` | true | 不需要高亮/位置时设 `false` 省体积（高亮会自动用到位置） |
+| `multi_value` | **true** | 要**禁止数组**必须显式 `false`（否则业务传数组也会入库） |
+| `weight` | 1.0 | 标题给 2–3，正文 1，标签 1–1.5。**是相对值**，别给 10/100 |
+| `analyzer` | `zh` | 见下表 |
+
+| analyzer | 行为 | 适合字段 |
+|---|---|---|
+| `zh` | 中文分词（会切词） | `title`、`content`、`summary` |
+| `en` | 按空白/标点切分、小写 | 纯英文正文、代码注释 |
+| `keyword` | 整串当一个词，精确匹配 | `category`、`status`、`slug`、`author` |
+
+> `keyword` 的价值：`q=category:技术` 精确命中；而 `q=category:技` 不会命中（整串不匹配）。
+
+### 3.2 三个典型 schema
+
+**博客/内容站**（见 §1.2 的完整 JSON）
+
+- `default_fields` 只放 `title`、`content`（正文类）。
+- `category`/`author`/`slug` 用 `keyword`，**不要**放进 `default_fields`（否则污染相关性）。
+- `cover` 只存储不检索。
+
+**文档站/知识库**
+
+```json
+{
+  "dynamic": true,
+  "default_fields": ["title", "content"],
+  "fields": {
+    "title":    {"indexed":true,"stored":true,"positions":true,"weight":2.5,"analyzer":"zh"},
+    "content":  {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
+    "heading":  {"indexed":true,"stored":true,"weight":2.0,"analyzer":"zh"},
+    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "version":  {"indexed":true,"stored":true,"weight":0.5,"analyzer":"keyword"},
+    "path":     {"indexed":true,"stored":true,"weight":0.3,"analyzer":"keyword"}
+  }
+}
+```
+
+**后台管理/商品表**
+
+```json
+{
+  "dynamic": false,
+  "default_fields": ["name", "description"],
+  "fields": {
+    "name":        {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
+    "description": {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
+    "sku":         {"indexed":true,"stored":true,"weight":0.5,"analyzer":"keyword"},
+    "brand":       {"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
+    "status":      {"indexed":true,"stored":true,"weight":0.3,"analyzer":"keyword"}
+  }
+}
+```
+
+> `"dynamic": false` 让"写错字段名"直接报 400，适合字段已确定的场景。
+
+### 3.3 正文预处理（很重要）
+
+1. **正文里不要直接塞 HTML**：标签会进倒排、占体积、高亮片段会变脏。
+   先转纯文本（`content` 字段），需要保留排版就另存一个 `indexed:false` 的原文字段。
+2. **标签、分类这类枚举值**用 `keyword`，别用 `zh`（否则 `技术` 会被切碎）。
+3. **`order_int` 归一化**到 0–1（或与 `order_max` 匹配）：置顶 0.9、普通 0.1。跨度太大会压过相关性。
+
+### 3.4 字段改动的代价
+
+| 变更 | 做法 | 代价 |
+|---|---|---|
+| 加新字段 | `dynamic:true` 直接写；或加进 schema 后重写文档 | 低（旧文档该字段为空） |
+| 改权重 / 改 analyzer / 关字段 | `POST /rebuild` 全量重分析 | 中（CPU/IO 高，在线执行但耗资源） |
+| 删字段 | 需要 `rebuild` 才彻底清掉旧倒排 | 中 |
+
+> `rebuild` 要求所有 `indexed:true` 的字段 `stored:true`，否则返回 400。
+> 这也是"想要以后能改分词器，就一定要存原文"的原因。
+
+---
+
+## 4. 写入数据
+
+### 4.1 单条写入 / 覆盖
+
+```
+PUT /v1/indices/{name}/docs/{key}
+```
+
+```json
+{
+  "url": "https://blog.example.com/posts/go-generics",
+  "order_int": 0.9,
+  "timestamp": 1765400000,
+  "fields": {
+    "title": "Go 泛型编程实战",
+    "content": "正文纯文本……",
+    "tags": ["Go", "泛型"]
+  }
+}
+```
+
+- **同 key 再写 = 全量覆盖**，旧版本的词立即搜不到。
+- `key` 出现在 URL 里，含中文/空格/斜杠时要 URL 编码（`encodeURIComponent` / `url.PathEscape`）。
+- 字段值可以是字符串，也可以是字符串数组（数组要求该字段 `multi_value != false`）。
+- 单文档字段值合计上限 4MB；请求体上限看 `server.max_body_bytes`（默认 32MB，超了 413）。
+
+返回：`{"code":0,"data":{"key":"post-1","result":"created"}}`（覆盖时为 `"updated"`）。
+
+### 4.2 删除
+
+```
+DELETE /v1/indices/{name}/docs/{key}
+```
+
+- 立刻不可见（不用等合并）。
+- **幂等**：删不存在的 key 也返回 200 + `{"deleted":false}`，不要当错误。
+
+### 4.3 批量写入（推荐）
+
+```
+POST /v1/indices/{name}/docs/bulk
+Content-Type: application/x-ndjson
+```
+
+请求体是 NDJSON，每行一个操作：
+
+```
+{"key":"post-1","url":"https://...","fields":{"title":"标题一","content":"正文"}}
+{"key":"post-2","fields":{"title":"标题二","content":"正文"}}
+{"delete":{"key":"post-3"}}
+```
+
+响应：
+
+```json
+{"code":0,"data":{"received":3,"indexed":2,"updated":0,"deleted":1,"failed":0,
+                  "errors":[],"took_ms":11}}
+```
+
+- 单行失败不影响其它行；失败明细在 `errors[]`（`line`/`key`/`msg`，最多 100 条）。
+- **批量大小建议 500–2000 行**；太大容易触发 413 或写超时。
+- 支持 gzip：`Content-Encoding: gzip`，大批量导入时能明显减少传输时间。
+
+### 4.4 历史数据导入
+
+```python
+# Python 示例（伪代码，配合你自己的 ORM）
+import requests, json, time
+
+BASE = "http://127.0.0.1:18888"
+INDEX = "blog"
+BATCH = 1000
+
+def bulk(docs):
+    lines = "\n".join(json.dumps({
+        "key": f"post-{d.id}",
+        "url": d.url,
+        "timestamp": int(d.published_at.timestamp()),
+        "fields": {"title": d.title, "content": d.plain_text,
+                   "tags": d.tags or [], "category": d.category or ""},
+    }, ensure_ascii=False) for d in docs)
+    r = requests.post(f"{BASE}/v1/indices/{INDEX}/docs/bulk",
+                      data=lines.encode("utf-8"),
+                      headers={"Content-Type": "application/x-ndjson"}, timeout=120)
+    r.raise_for_status()
+    body = r.json()
+    if body["data"]["failed"]:
+        print("失败行:", body["data"]["errors"][:5])
+
+offset = 0
+while True:
+    docs = Post.objects.filter(deleted_at__isnull=True)[offset:offset+BATCH]
+    if not docs:
+        break
+    bulk(docs)
+    offset += BATCH
+    time.sleep(0.05)          # 给服务端一点喘息（可选）
+```
+
+导入完成后核对：
+
+```bash
+curl -s http://127.0.0.1:18888/v1/indices/blog/stats
+# "docs" 应接近业务表计数
+```
+
+### 4.5 写入时机
+
+- **写成功即可见**（先进内存表），不需要 sleep 等"刷新"。
+- 服务端按 `data.segment_docs`（默认 25000）或内存阈值自动落段；落段后才进磁盘与联想索引（联想见 §6.4）。
+- 写入是串行的：**不要并发写同一个 key**，否则业务语义取决于服务端版本序（后写覆盖前写）。
+
+---
+
+## 5. 实现搜索
+
+### 5.1 接口
+
+```
+GET /v1/indices/{name}/search
+```
+
+| 参数 | 必填 | 默认 | 说明 |
+|---|---|---|---|
+| `q` | ✅ | — | 查询串，语法见 §5.2 |
+| `fields` | — | 索引 `default_fields` | 限定检索字段，逗号分隔 |
+| `sort` | — | `score` | `score` / `rel` / `time` / `order` / `freq` |
+| `page` | — | 1 | 从 1 开始 |
+| `size` | — | 10 | 最大 100（超出夹到 100） |
+| `highlight` | — | false | 返回 `<em>` 高亮片段 |
+| `hl_fields` | — | 命中字段 | 限定高亮字段 |
+| `hl_size` | — | 120 | 片段最大 rune 数 |
+| `hl_fragments` | — | 2 | 每字段片段数上限 |
+| `hl_gap` | — | 4 | 小于该间隔的命中合并 |
+| `positions` | — | false | 返回 `matches`（`highlight=true` 时自动开） |
+| `with_fields` | — | false | 返回 stored 原文 |
+| `include_fields` | — | — | 配合 `with_fields` 只返回指定字段 |
+| `w_rel` / `w_order` / `w_time` | — | 索引设置 | 权重覆盖（`>0`、`!=0` 才生效） |
+| `k1` / `b` | — | 1.2 / 0.75 | BM25 参数覆盖（`>0` 才生效） |
+
+### 5.2 查询语法
+
+| 写法 | 含义 | 例子 |
+|---|---|---|
+| `词` | 普通词（空格分隔 = OR，分数累加） | `q=泛型 约束` |
+| `+词` | 必须包含 | `q=+泛型 +约束` |
+| `-词` | 排除 | `q=泛型 -测试` |
+| `字段:词` | 限定字段 | `q=category:技术`、`q=topic:Go泛型编程实战` |
+| `"短语"` | 短语（**AND 近似，不校验相邻**） | `q="类型参数"` |
+| 组合 | 以上可混用 | `q=+泛型 -测试 category:技术` |
+
+限制：`q` ≤ 1024 字节、子句 ≤ 32 个、空 `q` → 400、未知字段 → 400。
+
+### 5.3 响应字段
+
+| 字段 | 含义 |
+|---|---|
+| `total` | 精确匹配总数（可直接做"共 N 条"） |
+| `page` / `size` | 回显分页 |
+| `took_ms` | 服务端耗时 |
+| `hits[].key` | 文档 key |
+| `hits[].url` | 你写入时的 url |
+| `hits[].score` | 总分（相关性 + 业务分） |
+| `hits[].rel_score` | 纯相关性 |
+| `hits[].order_int` / `timestamp` | 排序元数据 |
+| `hits[].fields` | stored 原文（`with_fields=true`），**值总是数组** |
+| `hits[].highlight` | 高亮片段（单值→字符串，多值→数组） |
+| `hits[].matches` | 位置（`positions=true`） |
+
+> 注意：搜索响应**不返回** `version` 与 `terms`（两者仅在服务端内部用于排序决胜与位置回填）。
+> 想看分词结果请用 §5.9 的方法。
+
+### 5.4 分页
+
+- `page` 从 1 开始，`size ≤ 100`。
+- **硬上限**：`(page-1)*size + size ≤ 10000`，否则返回 **400**。
+- 深翻页替代方案：按时间/ID 游标浏览（例如只搜 `sort=time` 的前 N 页），不要硬翻。
+
+```javascript
+// 前端兜底：超过上限就别展示"下一页"
+const MAX_OFFSET = 10000;
+const canNextPage = (page + 1) * size <= MAX_OFFSET;
+```
+
+### 5.5 排序
+
+| `sort` | 依据 | 典型用途 |
+|---|---|---|
+| `score`（默认） | 相关性 + 业务分 | 通用搜索 |
+| `rel` | 只看相关性 | 排查"业务分是否压过了相关性" |
+| `time` | `timestamp` 降序 | 最新优先 |
+| `order` | `order_int` 降序 | 置顶/权重 |
+| `freq` | 词频降序 | "最热"体验 |
+
+同分时的稳定次序：`score ↓ → order_int ↓ → timestamp ↓ → version ↓ → segId ↑ → localId ↑`，**结果可复现**。
+
+### 5.6 高亮
+
+```bash
+curl -s -G ".../search" --data-urlencode "q=泛型" \
+  --data-urlencode "highlight=true" --data-urlencode "hl_size=80" \
+  --data-urlencode "hl_fragments=1"
+```
+
+- 只注入 `<em>`，**原文 HTML 已转义**（不会执行脚本）。
+- JSON 里看到 `\u003cem\u003e` 是转义，解析后就是 `<em>`。
+- 多值字段返回**按值的数组**：`"tags": ["<em>泛型</em>", "并发"]`。
+- 前端渲染必须"先转义再还原 `<em>`"（见 §8.3）。
+
+### 5.7 业务分怎么开
+
+| 目标 | 做法 |
+|---|---|
+| 只要相关性 | 保持 `settings.order_weight = 0`（默认） |
+| 置顶/推荐 | 写 `order_int`（0–1），索引设 `order_weight > 0`，或查询加 `w_order=3` |
+| 最新优先 | 直接用 `sort=time`（比开 `time_weight` 直观） |
+
+验证业务分没把相关性搞坏：同一 query 分别用 `sort=score` 与 `sort=rel` 对比头部结果。
+
+### 5.8 位置（可选）
+
+`positions=true` 时：
+
+```json
+"matches":[{"term":"泛","field":"content","value_index":0,"positions":[12,88]}]
+```
+
+- `positions` 是**值内 rune 偏移**（不是字节、不是 token 序号）。
+- `value_index` 表示多值字段第几个值。
+- 只需要高亮时不用开 `positions`（高亮内部会用位置，响应不必带）。
+
+### 5.9 调试排序与分词的推荐顺序
+
+1. `?q=词` 看默认排序。
+2. `?q=词&sort=rel` 看纯相关性。
+3. `?q=词&with_fields=true` 确认命中的是哪个字段。
+4. **想确认某个词有没有进倒排**：用 B 端点
+   `GET /v1/indices/{name}/docs/{key}/terms?terms=泛`，能查到位置说明该 term 存在；
+   或用联想 `GET .../suggest?q=泛` 看词典里有哪些 term。
+5. 还不满意再调 `k1`/`b` 或字段 `weight`（改权重需要 rebuild）。
+
+---
+
+## 6. 实现联想
+
+### 6.1 接口
+
+```
+GET /v1/indices/{name}/suggest?q=<前缀>&size=10
+```
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `q` | — | 前缀 |
+| `size` | 10 | 最大 50 |
+| `fields` | 全部 | 只返回出现在这些字段的词 |
+| `type` | `auto` | `auto` / `term` / `pinyin` |
+| `empty` | true | `q` 空时是否返回（热门词或空数组） |
+
+```json
+{"code":0,"data":{
+  "items":[
+    {"text":"泛","df":37,"fields":["content","title"],"matched_by":"term"},
+    {"text":"泛化","df":12,"fields":["content"],"matched_by":"term"}
+  ],
+  "mode":"term","pinyin_available":true,"q":"泛","stale_ms":113,"truncated":false}}
+```
+
+| 字段 | 用途 |
+|---|---|
+| `items[].text` | **显示在下拉里的文本** |
+| `items[].df` | 热度（已按降序排好），可转成"热门"标记 |
+| `items[].fields` | 命中字段，可显示"标题/正文"来源 |
+| `items[].matched_by` | `term` / `full_pinyin` / `initials` |
+| `mode` | 本次模式：`term` / `pinyin` / `fallback` |
+| `pinyin_available` | 拼音是否可用（false 就别做拼音提示） |
+| `truncated` | 命中太多被截断（提示用户多输入一个字） |
+
+### 6.2 三种模式
+
+| 用户输入 | `type=auto` | 说明 |
+|---|---|---|
+| 中文 `泛` | 词项前缀 | 高频场景 |
+| ASCII `fucai`/`fx` | 拼音全拼/首字母 | 需要 `suggest.pinyin=true` |
+| 混排 | 按 `type` 强制 | `type=term` 只看词项 |
+
+> **关键**：词项前缀匹配的是**词典里真实存在的词**。中文分词会把 `泛型` 切成 `泛`+`型`，
+> 所以 `q=泛型` 可能没有候选，而 `q=泛` 有。输入框应该用"用户输入的前 1–3 个字"发请求，
+> 不要等输入完整词。
+
+### 6.3 前端交互要点
+
+- 防抖 150–250ms，至少 1 个字符再请求。
+- 用 `AbortController` 或请求序号丢弃过期响应。
+- 候选点击后把 `text` 填进输入框并直接发起搜索。
+- 候选为空时**收起下拉**，不要显示错误。
+
+### 6.4 新鲜度
+
+- 联想索引由段内词典构建：新词落段后、且 `suggest.refresh_interval` 到期（默认 5s），下一次请求会顺带重建。
+- 想立刻可见：`POST /v1/indices/{name}/suggest/reload`。
+- 写入后马上联想不到，先 reload 一次确认；仍不行再查 §11。
+
+---
+
+## 7. 后端封装
+
+**原则**：浏览器只调你自己的接口，searchd 的 token 留在服务端。
+
+### 7.1 Node.js 客户端（完整示例）
+
+```javascript
+// searchd-client.js
+const BASE = process.env.SEARCHD_BASE || "http://127.0.0.1:18888";
+const TOKEN = process.env.SEARCHD_TOKEN || "";
+const INDEX = process.env.SEARCHD_INDEX || "blog";
+
+async function call(path, init = {}) {
+  const headers = { ...(init.headers || {}) };
+  if (init.body) headers["Content-Type"] = "application/json";
+  if (TOKEN) headers["Authorization"] = `Bearer ${TOKEN}`;
+  const res = await fetch(BASE + path, { ...init, headers });
+  const text = await res.text();
+  let body = null;
+  try { body = JSON.parse(text); } catch (_) { /* 非 JSON */ }
+  if (!res.ok || (body && body.code !== 0)) {
+    const err = new Error((body && body.msg) || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.code = body && body.code;
+    err.requestId = body && body.request_id;
+    throw err;
+  }
+  return body.data;
+}
+
+const enc = encodeURIComponent;
+
+exports.indexDoc = (doc) => call(`/v1/indices/${INDEX}/docs/${enc(doc.key)}`, {
+  method: "PUT",
+  body: JSON.stringify({
+    url: doc.url, order_int: doc.orderInt ?? 0, timestamp: doc.timestamp ?? 0,
+    fields: doc.fields,
+  }),
+});
+
+exports.deleteDoc = (key) => call(`/v1/indices/${INDEX}/docs/${enc(key)}`, { method: "DELETE" });
+
+exports.bulk = (items) => {
+  const lines = items.map((it) => it.delete
+    ? JSON.stringify({ delete: { key: it.delete } })
+    : JSON.stringify({ key: it.key, url: it.url, timestamp: it.timestamp, fields: it.fields })
+  ).join("\n");
+  return call(`/v1/indices/${INDEX}/docs/bulk`, { method: "POST", body: lines });
+};
+
+exports.search = ({ q, page = 1, size = 10, fields, sort, highlight = true }) => {
+  const params = new URLSearchParams({ q, page: String(page), size: String(size),
+                                       highlight: String(highlight), with_fields: "true" });
+  if (fields) params.set("fields", fields);
+  if (sort) params.set("sort", sort);
+  return call(`/v1/indices/${INDEX}/search?${params}`);
+};
+
+exports.suggest = (prefix, size = 10) =>
+  call(`/v1/indices/${INDEX}/suggest?q=${enc(prefix)}&size=${size}`);
+
+exports.stats = async () => {
+  const data = await call(`/v1/indices/${INDEX}/stats`);
+  return data.stats;                    // {docs, live_docs, mem_docs, segments, ...}
+};
+```
+
+### 7.2 Go 客户端（核心函数）
+
+```go
+package searchd
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+type Client struct {
+	Base  string
+	Token string
+	Index string
+	HC    *http.Client
+}
+
+func New(base, token, index string) *Client {
+	return &Client{Base: base, Token: token, Index: index, HC: &http.Client{Timeout: 30 * time.Second}}
+}
+
+func (c *Client) do(method, path string, body []byte, out any) error {
+	req, err := http.NewRequest(method, c.Base+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.HC.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+
+	var env struct {
+		Code int             `json:"code"`
+		Msg  string          `json:"msg"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return fmt.Errorf("非 JSON 响应(%d): %.200s", resp.StatusCode, raw)
+	}
+	if resp.StatusCode != http.StatusOK || env.Code != 0 {
+		return fmt.Errorf("searchd %d: %s", env.Code, env.Msg)   // 可按 Code 分支处理
+	}
+	if out != nil && len(env.Data) > 0 {
+		return json.Unmarshal(env.Data, out)
+	}
+	return nil
+}
+
+func (c *Client) Search(q string, page, size int) (*SearchResult, error) {
+	v := url.Values{}
+	v.Set("q", q)
+	v.Set("page", fmt.Sprint(page))
+	v.Set("size", fmt.Sprint(size))
+	v.Set("highlight", "true")
+	v.Set("with_fields", "true")
+	var res SearchResult
+	err := c.do(http.MethodGet, "/v1/indices/"+c.Index+"/search?"+v.Encode(), nil, &res)
+	return &res, err
+}
+
+type SearchResult struct {
+	Total  int     `json:"total"`
+	Page   int     `json:"page"`
+	Size   int     `json:"size"`
+	TookMS float64 `json:"took_ms"`
+	Hits   []struct {
+		Key     string              `json:"key"`
+		URL     string              `json:"url"`
+		Score   float64             `json:"score"`
+		Version uint64              `json:"version"`
+		Fields  map[string][]string `json:"fields"`
+		Highlight map[string]any    `json:"highlight"`
+	} `json:"hits"`
+}
+```
+
+### 7.3 暴露搜索代理接口
+
+```javascript
+// GET /api/search?q=&page=&size=
+app.get("/api/search", async (req, res) => {
+  const q = (req.query.q || "").trim();
+  if (!q) return res.json({ total: 0, hits: [] });
+
+  const page = Math.max(1, parseInt(req.query.page) || 1);
+  const size = Math.min(20, Math.max(1, parseInt(req.query.size) || 10));
+
+  try {
+    const data = await client.search({ q, page, size });
+    res.json({
+      total: data.total, page: data.page, size: data.size, tookMs: data.took_ms,
+      hits: data.hits.map((h) => ({
+        key: h.key, url: h.url,
+        title: pick(h.fields, "title"),
+        snippet: pick(h.highlight, "content") || pick(h.highlight, "title"),
+      })),
+    });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: "搜索条件过多或翻页过深" });
+    req.log?.error?.({ err, requestId: err.requestId }, "search failed");
+    res.status(503).json({ error: "搜索暂时不可用" });          // 降级，别白屏
+  }
+});
+
+function pick(obj, key) {                    // 兼容 单值字符串 / 多值数组
+  const v = (obj || {})[key];
+  if (!v) return "";
+  return Array.isArray(v) ? (v[0] || "") : v;
+}
+```
+
+**为什么要代理**：token 只在服务端；字段裁剪（不要把内部字段全吐给浏览器）；错误统一成业务语义；方便加缓存/限流。
+
+---
+
+## 8. 前端接入
+
+### 8.1 搜索框（防抖 + 取消）
+
+```javascript
+const input = document.getElementById("q");
+const dropdown = document.getElementById("sug");
+
+function debounce(fn, ms) {
+  let t = null;
+  const w = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+  w.cancel = () => clearTimeout(t);
+  return w;
+}
+
+let seq = 0, ctrl = null;
+
+const doSuggest = debounce(async (prefix) => {
+  if (!prefix) { dropdown.hidden = true; return; }
+  if (ctrl) ctrl.abort();
+  ctrl = new AbortController();
+  const my = ++seq;
+  try {
+    const r = await fetch(`/api/suggest?q=${encodeURIComponent(prefix)}`, { signal: ctrl.signal });
+    if (!r.ok) { dropdown.hidden = true; return; }
+    const j = await r.json();
+    if (my !== seq) return;                       // 丢弃过期响应
+    renderDropdown(j.items || []);
+  } catch (e) {
+    if (e.name !== "AbortError") dropdown.hidden = true;
+  }
+}, 180);
+
+input.addEventListener("input", (e) => doSuggest(e.target.value.trim()));
+input.addEventListener("compositionend", (e) => doSuggest(e.target.value.trim())); // 中文输入法
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { doSuggest.cancel(); submit(input.value.trim()); }
+});
+```
+
+### 8.2 下拉渲染
+
+```javascript
+function renderDropdown(items) {
+  if (!items.length) { dropdown.hidden = true; return; }
+  dropdown.hidden = false;
+  dropdown.innerHTML = items.map((it) => `
+    <li data-text="${escapeAttr(it.text)}">
+      <span>${escapeHtml(it.text)}</span>
+      ${(it.fields || []).includes("title") ? '<em class="badge">标题</em>' : ""}
+    </li>`).join("");
+  dropdown.querySelectorAll("li").forEach((el) => {
+    el.onclick = () => { input.value = el.dataset.text; dropdown.hidden = true; submit(el.dataset.text); };
+  });
+}
+```
+
+### 8.3 高亮安全渲染（必做）
+
+服务端返回的高亮片段只含 `<em>`，但你要**先转义再还原**：
+
+```javascript
+function renderSnippet(html) {
+  const escaped = String(html || "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return escaped.replace(/&lt;em&gt;/g, "<em>").replace(/&lt;\/em&gt;/g, "</em>");
+}
+```
+
+> 直接把响应塞进 `innerHTML` 而不转义 = XSS 漏洞。
+
+### 8.4 结果渲染与空态
+
+```javascript
+function renderResults(data) {
+  statusEl.textContent = `共 ${data.total} 条，用时 ${data.tookMs?.toFixed(1) ?? "-"} ms`;
+  listEl.innerHTML = data.hits.length ? data.hits.map((h) => `
+    <article class="hit">
+      <h3><a href="${escapeAttr(h.url || "#")}">${renderSnippet(h.title) || escapeHtml(h.key)}</a></h3>
+      <p>${renderSnippet(h.snippet)}</p>
+    </article>`).join("")
+    : `<div class="empty">没有找到相关内容，试试更短的关键词或去掉筛选</div>`;
+}
+```
+
+### 8.5 分页
+
+```javascript
+const pageSize = 10;
+const MAX_OFFSET = 10000;
+const canNext = (page + 1) * pageSize <= MAX_OFFSET;
+```
+
+深翻页超过 10000 时后端返回 400，前端要有兜底文案（"结果过多，请细化条件"）。
+
+---
+
+## 9. 数据同步与运维
+
+### 9.1 生命周期钩子
+
+| 事件 | 调用 | 说明 |
+|---|---|---|
+| 发布 | `indexDoc(post)` | 用稳定 key（`post-<id>`） |
+| 编辑 | `indexDoc(post)`（同 key） | 全量覆盖，旧词立即不可见 |
+| 删除 | `deleteDoc(key)` | 幂等，可重试 |
+| 历史迁移 | `bulk(items)` | 500–2000/批 |
+| 改分词器/字段 | `POST /rebuild` | 低峰执行，**不要定时跑** |
+
+失败处理：记日志（key、code、`request_id`），进重试队列；**400/401/404 不要重试**（确定性错误）。
+
+### 9.2 对账（发现漏同步）
+
+```javascript
+const bizCount = await db.count("posts", { deleted_at: null });
+const stats = await client.stats();          // GET /stats
+const drift = Math.abs(bizCount - stats.docs);
+if (drift > bizCount * 0.01) {
+  logger.warn({ bizCount, indexDocs: stats.docs, drift }, "索引漂移");
+  // 抽样核对单篇 → 全量重刷 → 必要时 rebuild
+}
+```
+
+### 9.3 备份与恢复
+
+```bash
+searchd snapshot -config config.yaml -index blog -out ./snap-blog   # 停写或低峰
+searchd restore  -snapshot ./snap-blog -data ./data -index blog     # 目标目录必须不存在
+```
+
+### 9.4 监控
+
+| 看什么 | 怎么取 | 频率 |
+|---|---|---|
+| 存活 | `GET /healthz` | 10–30s |
+| 资源/磁盘/段 | `GET /admin/api/overview` | 30–60s |
+| 索引规模 | `GET /v1/indices/blog/stats` | 1–5min |
+| 慢查询 | 日志里 `msg=slow_query`（`took_ms`、`q`、`total`） | 实时 |
+| 人工排查 | 浏览器 `/admin` | 按需 |
+
+告警建议：`healthz` 非 200；`disk.total_bytes` 增长异常；`docs` 与 `live_docs` 差距持续扩大（删除多但未合并）。
+
+### 9.5 鉴权与限流
+
+```yaml
+server:
+  token: "your-secret"        # 或 tokens: ["svc-a","svc-b"]
+  rate_limit_qps: 50
+  rate_burst: 50
+```
+
+- 客户端带 `Authorization: Bearer <token>` 或 `X-API-Token: <token>`。
+- 缺失/错误 → 401；超限 → 429 + `Retry-After`。
+- **token 只放服务端**，不要出现在前端代码或公开仓库。
+
+---
+
+## 10. 性能与容量
+
+### 10.1 实测参考（1M 文档，单机 i5）
+
+| 指标 | 实测 |
+|---|---|
+| 写入吞吐 | 约 2950 docs/s（bulk） |
+| 索引体积 | 约 1.09× 原文 |
+| 索引常驻内存 | RSS 约 265 MB（打开后未查询） |
+| 单常见词 P99 | 约 18.6 ms |
+| 3 词 + 高亮 P99 | 约 24.9 ms |
+| 冷启动首查 | 约 21 ms（启动时预加载词典） |
+| 联想 1M 词项 | 构建约 1.65 s，内存约 310 MB |
+
+### 10.2 调参建议
+
+| 现象 | 调整 |
+|---|---|
+| 内存偏高 | 降 `data.docstore_cache_bytes`；`runtime.gc_percent` 设 50 |
+| 搜索延迟高 | 提高 `search.warmup_terms`（预热门词）、`search.postings_cache_blocks` |
+| 写入慢 | 调大 `data.segment_docs` 减少落段次数；避免 `memory_limit_mb` 设得过低 |
+| 合并内存峰值高 | 降低 `data.merge_max_docs` |
+| 联想内存超限 | 降 `suggest.memory_bytes`（超限会降级/禁用拼音） |
+
+> `runtime.memory_limit_mb`（GOMEMLIMIT）**不要设得接近存活堆**，否则 GC 饥饿、写入变慢甚至批量超时。
+
+### 10.3 容量边界
+
+- 设计目标是 **≤100 万文档**、单机。
+- 超过后需要评估：分索引（按业务域拆）、或换分布式方案（v1 不支持分片）。
+
+---
+
+## 11. 错误码与排错
+
+### 11.1 错误码
+
+| code | HTTP | 典型场景 | 客户端应对 |
+|---|---|---|---|
+| 0 | 200 | 成功 | — |
+| 400 | 400 | 空/超长 `q`、未知字段、深分页超限、非法 JSON、非法 analyzer、单值字段传数组 | **不重试**，修正请求 |
+| 401 | 401 | token 缺失/错误 | 检查鉴权配置 |
+| 404 | 404 | 索引/文档/路由不存在 | 检查名字与 key |
+| 409 | 409 | 同名索引重复创建 | 复用或换名 |
+| 413 | 413 | 请求体过大 | 拆批 |
+| 429 | 429 | 限流 | 按 `Retry-After` 退避 |
+| 504 | 504 | 查询超时 | 缩小范围或调 `query_timeout` |
+
+失败响应体：`{"code":400,"msg":"参数不合法: 深分页超出限制：from+size ≤ 10000","request_id":"..."}`
+
+### 11.2 常见问题
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 搜不到刚写的文档 | 字段 `indexed:false`，或不在 `default_fields` | 检查 schema；加 `fields=` 或 `field:词` |
+| 搜不到某个中文词 | 分词切断了（`泛型`→`泛`+`型`） | 用更短的词试试，或看响应 `terms` |
+| 明明有数据但 `total=0` | key 被覆盖成空字段 / 文档已删 | `GET .../docs/<key>` 确认 |
+| 翻到第 100 页就报错 | 10000 条上限 | 用 `sort=time` 浏览，或细化条件 |
+| 高亮没有 `<em>` | 没传 `highlight=true` 或该字段没命中 | 传参；用 `positions=true` 核对字段 |
+| 多值高亮是数组不会渲染 | 设计如此 | 前端按数组渲染 |
+| 删除后还能搜到 | 删的是另一个 key | 检查 key 生成规则 |
+| 联想没候选 | 前缀不是真实词条前缀 | 用首 1–2 个字；或 `POST /suggest/reload` |
+| 写入报 413 | 批次太大 | 降到 500–1000 行 |
+| 写入缓慢/超时 | `memory_limit_mb` 太低、GC 饥饿 | 设 0 或 ≥ 存活堆 1.5 倍 |
+| 中文 key 报 404 | URL 未编码 | 对 key 做 `encodeURIComponent` |
+
+### 11.3 收集信息再求助
+
+1. `searchd -version` 与 `curl /healthz` 的版本
+2. 出错请求的完整 URL + 响应里的 `request_id`
+3. 服务日志中同 `request_id` 的记录
+4. `GET /v1/indices/<name>`（schema + stats）
+5. `GET /admin/api/overview`（资源与段）
+
+---
+
+## 12. 上线检查清单
+
+**接入前**
+
+- [ ] `/healthz` 返回 `status=ok`，版本符合预期
+- [ ] 索引已建，字段设计符合 §3（`default_fields` 只放正文类字段）
+- [ ] 所有 `indexed:true` 字段都是 `stored:true`（为将来 rebuild 留路）
+- [ ] 鉴权已配置（公网必须），token 只在服务端
+
+**数据**
+
+- [ ] 历史数据已回填，`stats.docs` 与业务计数吻合
+- [ ] 发布/编辑/删除三个钩子都已接
+- [ ] 同步失败有日志 + 重试队列
+- [ ] 有对账机制（`live_docs` vs 业务计数）
+
+**搜索功能**
+
+- [ ] 常用词返回非空结果，首屏有 key
+- [ ] 高亮正常且已做 XSS 安全渲染
+- [ ] 分页有 10000 上限兜底
+- [ ] 空结果与错误态都有 UI
+- [ ] 联想防抖 + 过期响应丢弃
+
+**运维**
+
+- [ ] `/healthz`、`/admin/api/overview`、`stats` 已接入监控
+- [ ] 慢查询日志有阈值（`log.slow_query_ms`）
+- [ ] 快照备份策略确定（`searchd snapshot`）
+- [ ] 降级方案：搜索不可用时页面展示什么
+
+---
+
+## 13. 附录：API 速查
+
+| 方法 | 路径 | 用途 | 鉴权 |
+|---|---|---|---|
+| GET | `/healthz` | 健康检查（裸响应） | 免 |
+| GET | `/admin` | Web 管理台 | 免（页面） |
+| GET | `/admin/api/overview` | 资源/磁盘/运行时/段 | 需要 |
+| GET | `/v1/indices` | 索引列表 | 需要 |
+| PUT | `/v1/indices/{name}` | 创建索引 | 需要 |
+| GET | `/v1/indices/{name}` | schema + stats + memory | 需要 |
+| DELETE | `/v1/indices/{name}` | 删除索引 | 需要 |
+| GET | `/v1/indices/{name}/stats` | 索引统计 | 需要 |
+| POST | `/v1/indices/{name}/rebuild` | 重建（在线） | 需要 |
+| PUT | `/v1/indices/{name}/docs/{key}` | 写入/覆盖 | 需要 |
+| GET | `/v1/indices/{name}/docs/{key}` | 读 stored 字段 | 需要 |
+| DELETE | `/v1/indices/{name}/docs/{key}` | 删除（幂等） | 需要 |
+| POST | `/v1/indices/{name}/docs/bulk` | 批量（NDJSON/gzip） | 需要 |
+| GET | `/v1/indices/{name}/docs/{key}/terms` | 位置查询（B 端点） | 需要 |
+| GET | `/v1/indices/{name}/search` | 搜索 | 需要 |
+| GET | `/v1/indices/{name}/suggest` | 联想 | 需要 |
+| POST | `/v1/indices/{name}/suggest/reload` | 立即重建联想 | 需要 |
+
+详细参数见 [skill/searchd/references/api.md](../skill/searchd/references/api.md)。

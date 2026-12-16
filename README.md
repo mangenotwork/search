@@ -67,6 +67,9 @@ curl -G 'http://127.0.0.1:18888/v1/indices/news/suggest' --data-urlencode 'q=fuc
 
 ## 3. HTTP API
 
+> **对接开发**请看 [docs/INTEGRATION-GUIDE.md](docs/INTEGRATION-GUIDE.md)：从建索引到上线运维的完整接入指南，
+> 含 Node/Go/Python 客户端示例、前端接入、错误处理与上线检查清单。下面是速查。
+
 统一响应：`{"code":0,"msg":"ok","request_id":"...","data":{...}}`，非 0 code 同时返回对应 HTTP 状态码。
 
 ### 索引

@@ -228,16 +228,17 @@
 
 ```json
 {"code":0,"data":{
-  "total":37,"page":1,"size":10,"took_ms":1.2,"terms":["泛","型"],
+  "total":37,"page":1,"size":10,"took_ms":1.2,
   "hits":[{
     "key":"post-1","url":"https://blog.example.com/posts/hello",
-    "score":18.247,"rel_score":18.247,"order_int":0.8,"timestamp":1765400000,"version":42,
+    "score":18.247,"rel_score":18.247,"order_int":0.8,"timestamp":1765400000,
     "fields":{"title":["Go 泛型实战"],"tags":["Go","泛型"]},
     "highlight":{"content":"……引入<em>泛型</em>……","title":"Go <em>泛型</em>实战"},
     "matches":[{"term":"泛","field":"content","value_index":0,"positions":[12,88]}]
   }]}
 ```
 
+- 搜索响应**不含** `version` 与 `terms`（内部用于排序决胜与位置回填，不对外返回）。
 - `highlight` 的单值字段是字符串，**多值字段是按值的数组**；只注入 `<em>`，原文 HTML 已转义
   （JSON 里会看到 `\u003cem\u003e`）。
 - 深分页：`(page-1)*size + size > 10000` → **400**。
