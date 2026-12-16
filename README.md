@@ -283,6 +283,20 @@ Windows 无 cgo，`go test -race` 请用 CI（Linux job）执行。
 知识文章语料的完整测试用例（含 curl 示例与预期结果）：[docs/TESTCASES-it-articles.md](docs/TESTCASES-it-articles.md)，
 可执行脚本：[examples/it-articles-testcases.ps1](examples/it-articles-testcases.ps1)。
 
+### 给 AI 用的接入 Skill
+
+[skill/searchd/](skill/searchd/SKILL.md) 是给 AI 编码助手准备的接入包（`SKILL.md` + `references/` + `recipes/` + 冒烟脚本）。
+把它复制到 AI 工具的 skills 目录（或放进你的项目仓库），AI 就能基于已部署的 searchd 直接开发搜索功能——
+博客站接入搜索、前端搜索框、后端同步等，都有可照做的配方。详见 [skill/README.md](skill/README.md)。
+
+```powershell
+# 安装到本机 DSH skills 目录
+Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"
+
+# 接入前自检（只在临时索引上写入，跑完自动清理）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\skill\searchd\scripts\smoke.ps1 -Base http://127.0.0.1:18888
+```
+
 ### 仓库约定（哪些不入库）
 
 `.gitignore` 已屏蔽以下内容，**请勿提交**：
