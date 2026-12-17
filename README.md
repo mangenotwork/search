@@ -1,4 +1,4 @@
-﻿# searchd — 轻量级倒排搜索服务
+# searchd — 轻量级倒排搜索服务
 
 `v1.0.4` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
 
@@ -7,7 +7,101 @@
 
 比 Elasticsearch 轻一个数量级：不需要 JVM、不需要集群、一条命令起服务。
 
+**给 AI 一句话，就能给你的项目加上倒排索引搜索** —— 自带 [AI 接入 Skill](skill/searchd/SKILL.md)，
+建索引、批量导入、增删改同步、搜索页、高亮、联想都由 AI 照配方落地，见 [§0](#0-让-ai-帮你的项目接上搜索推荐)。
+
 > 设计文档：[REQUIREMENTS.md](REQUIREMENTS.md) ｜ [DESIGN.md](DESIGN.md) ｜ 任务与进度：[TASKS.md](TASKS.md) ｜ 压测：[bench/RESULTS.md](bench/RESULTS.md)
+
+---
+
+## 0. 让 AI 帮你的项目接上搜索（推荐）
+
+**主打用法**：把仓库里的 [`skill/searchd/`](skill/searchd/SKILL.md) 交给你的 AI 编码助手，
+它就能直接在你自己的项目里把「倒排索引搜索」做出来——不需要你先读完全部 API。
+
+### 三步接入
+
+| 步骤 | 做什么 |
+|---|---|
+| **① 起服务** | `docker compose up -d`（或直接跑二进制），拿到 `http://127.0.0.1:18888` |
+| **② 装 Skill** | 把 `skill/searchd/` 复制到 AI 工具的 skills 目录，或放进你的项目仓库（`.ai/skills/searchd/`） |
+| **③ 说一句话** | 「给这个博客加站内搜索，用已部署的 searchd（http://127.0.0.1:18888）」 |
+
+```powershell
+# ② 安装到 DeepSeek Harness 的 skills 目录（Claude Code 等工具同理，放各自的 skills 目录）
+Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"
+
+# ③ 接入前自检：16 项，只写临时索引，跑完自动清理
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\skill\searchd\scripts\smoke.ps1 -Base http://127.0.0.1:18888
+```
+
+### 你可以这样说（③ 的具体例子）
+
+装上 Skill 后，下面任意一句都能让 AI 直接开工：
+
+```text
+# 博客/内容站
+「给这个博客加站内搜索，用已部署的 searchd（http://127.0.0.1:18888）」
+
+# 文档站/知识库
+「把 docs 站的文章索引进 searchd，做一个带高亮和拼音联想的搜索页」
+
+# 后台管理
+「商品表现在没有搜索，用 searchd 给后台加一个按名称和描述搜的功能，支持筛选」
+
+# 已有搜索但效果差
+「现在搜"泛型"搜不到，帮我看下 searchd 的索引 schema 和分词配置对不对」
+```
+
+### AI 会照着做什么
+
+Skill 不是一篇长文档，而是**决策树 + 可照抄的配方**：
+
+| Skill 内容 | AI 据此产出 |
+|---|---|
+| `SKILL.md` §0 前置检查 | 先验 `/healthz`、版本、目标索引是否存在，**不确认就不写代码** |
+| `SKILL.md` §4 硬约束（11 条） | 深分页 10000、`size≤100`、`multi_value` 默认 true、中文切词、短语是 AND 近似、key 必须编码…… 一开始就避开坑 |
+| `SKILL.md` §7 反模式 | 不用 ES DSL、不每次 `rebuild`、不一条一请求、不把 searchd 当数据库 |
+| `recipes/blog-search.md` | 建索引 JSON → search client（6 个方法）→ 生命周期钩子 → `/api/search` → 前端 → 验证命令 |
+| `recipes/frontend-integration.md` | 防抖 + `AbortController`、下拉渲染、**高亮安全渲染（防 XSS）**、空态、分页上限 |
+| `recipes/backend-sync.md` | 发布/编辑/删除钩子、批量回填、重试与幂等、对账、换分词器的迁移流程 |
+| `references/*.md` | 端点/参数/错误码、schema 设计、查询语法、联想、运维配置、排错表 |
+
+### 为什么敢让 AI 直接改代码
+
+- Skill 里的**参数、默认值、错误码、限制**全部按 v1.0.4 的**实测行为**写的，不是猜的
+  （例：深分页 400、`/healthz` 裸响应、`keyword` 不折叠大小写、`fields` 单值是字符串多值是数组）。
+- 自带**冒烟脚本**：AI 改完可以让它跑一遍，16 项覆盖 写入→搜索→高亮→位置→联想→删除→错误分支。
+- 接入前先跑冒烟，接入后再跑一次，结果不一致就是接线错了。
+
+### 接入后你会得到什么
+
+```
+业务库（真相）──写入/更新/删除──►  searchd 倒排索引
+     │                                   │
+     │ 按 key 读正文                      │ 检索（相关性 + 业务分）
+     ▼                                   ▼
+前端搜索页  ◄── /api/search（高亮/联想）──  你的后端（持 token，做字段裁剪）
+```
+
+- 站内搜索（相关性排序 + 高亮片段 + 分页）
+- 搜索框联想（词项前缀 / 拼音全拼 / 首字母）
+- 发布/编辑/删除自动同步索引，历史数据一键回填
+- 写入时可选：**HTML 正文自动清洗**、**自动提取标签**（v1.0.4，默认开启）
+
+### 两种接入方式任选
+
+| | **AI Skill 接入（推荐）** | 手工接入 |
+|---|---|---|
+| 适合 | 想让 AI 直接改项目代码 | 想自己控制每一步 / 需团队评审 |
+| 起点 | [§0](#0-让-ai-帮你的项目接上搜索推荐) ｜ [skill/searchd/SKILL.md](skill/searchd/SKILL.md) | [§1 5 分钟上手](#1-5-分钟上手) ｜ [docs/INTEGRATION-GUIDE.md](docs/INTEGRATION-GUIDE.md) |
+| 产出 | 建索引 / 客户端 / 同步钩子 / 前端都按你项目结构落地 | 你按指南逐步自己写 |
+| 自检 | `scripts/smoke.ps1`（16 项） | 同一个脚本，两种方式都适用 |
+
+> 开发人员完整接入指南：[docs/INTEGRATION-GUIDE.md](docs/INTEGRATION-GUIDE.md)
+> （含 Node/Go 客户端示例、前端安全渲染、错误处理与上线检查清单）。
+
+---
 
 ## 1. 5 分钟上手
 
@@ -363,19 +457,17 @@ Windows 无 cgo，`go test -race` 请用 CI（Linux job）执行。
 知识文章语料的完整测试用例（含 curl 示例与预期结果）：[docs/TESTCASES-it-articles.md](docs/TESTCASES-it-articles.md)，
 可执行脚本：[examples/it-articles-testcases.ps1](examples/it-articles-testcases.ps1)。
 
-### 给 AI 用的接入 Skill
+### 给 AI 用的接入 Skill（速查）
 
-[skill/searchd/](skill/searchd/SKILL.md) 是给 AI 编码助手准备的接入包（`SKILL.md` + `references/` + `recipes/` + 冒烟脚本）。
-把它复制到 AI 工具的 skills 目录（或放进你的项目仓库），AI 就能基于已部署的 searchd 直接开发搜索功能——
-博客站接入搜索、前端搜索框、后端同步等，都有可照做的配方。详见 [skill/README.md](skill/README.md)。
+完整用法见 [§0 让 AI 帮你的项目接上搜索](#0-让-ai-帮你的项目接上搜索推荐)，目录说明见 [skill/README.md](skill/README.md)。
 
 ```powershell
-# 安装到本机 DSH skills 目录
-Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"
-
-# 接入前自检（只在临时索引上写入，跑完自动清理）
+Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"   # 安装
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\skill\searchd\scripts\smoke.ps1 -Base http://127.0.0.1:18888
 ```
+
+Skill 结构：`SKILL.md`（入口/硬约束/反模式）+ `references/`（api、schema、查询、联想、运维、排错）
++ `recipes/`（博客接入、前端、后端同步）+ `scripts/smoke.ps1`（16 项冒烟）。
 
 ### 仓库约定（哪些不入库）
 
