@@ -1,6 +1,6 @@
-# searchd — 轻量级倒排搜索服务
+﻿# searchd — 轻量级倒排搜索服务
 
-`v1.0.1` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
+`v1.0.2` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
 
 单机、单二进制、零外部依赖的全文搜索服务。面向 **100 万以内**数据：输入 `key` + 动态字段（title/author/content/tags…），
 返回关键词命中的 `key`、相关性得分、命中位置与服务端高亮，并支持**词项前缀 / 拼音 / 首字母联想**。
@@ -237,13 +237,43 @@ SEARCHD_SERVER_ADDR=0.0.0.0:18000 SEARCHD_DATA_PATH=/var/lib/searchd ./searchd
 
 ## 6. Docker
 
+### 6.1 docker compose（推荐）
+
+```bash
+docker compose up -d          # 构建并启动
+docker compose logs -f        # 看日志
+docker compose down           # 停止（数据保留在 volume）
+```
+
+- 数据目录：宿主机 volume `searchd-data` → 容器 **`/opt/searchd/data`**
+- 配置：容器内 `/etc/searchd/config.yaml`（镜像内置 [config.docker.yaml](config.docker.yaml)）
+- 端口：默认 `18888`，可用 `SEARCHD_PORT=18000 docker compose up -d` 覆盖
+- 健康检查已内置（`/healthz`），`restart: unless-stopped`
+
+### 6.2 直接 docker run
+
 ```bash
 docker build -t searchd .
-docker run -d -p 18888:18888 -v searchd-data:/data --name searchd searchd
+docker run -d -p 18888:18888 \
+  -v searchd-data:/opt/searchd/data \
+  --name searchd searchd
 curl http://127.0.0.1:18888/healthz
 ```
 
-镜像内配置为 [config.docker.yaml](config.docker.yaml)（数据目录 `/data`）。
+### 6.3 用自定义配置
+
+```bash
+docker run -d -p 18888:18888 \
+  -v searchd-data:/opt/searchd/data \
+  -v ./config.docker.yaml:/etc/searchd/config.yaml:ro \
+  --name searchd searchd
+```
+
+> 自定义配置里的 `data.path` 必须指向 `/opt/searchd/data`，否则数据不会落在挂载卷里。
+> 也可以只用环境变量覆盖：`-e SEARCHD_SERVER_TOKEN=xxx -e SEARCHD_LOG_LEVEL=debug`。
+>
+> 数据目录布局：`/opt/searchd/data/indices/<索引名>/...`、`/opt/searchd/data/wal/...`。
+> 备份时整目录拷贝，或用 `searchd snapshot`（见 §4 命令行）。
 
 ## 7. 已知限制
 

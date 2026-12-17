@@ -51,9 +51,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /v1/indices/{name}", s.handleIndexDelete)
 	s.mux.HandleFunc("GET /v1/indices/{name}/stats", s.handleStats)
 
-	s.mux.HandleFunc("PUT /v1/indices/{name}/docs/{key}", s.handleDocUpsert)
-	s.mux.HandleFunc("GET /v1/indices/{name}/docs/{key}", s.handleDocGet)
-	s.mux.HandleFunc("DELETE /v1/indices/{name}/docs/{key}", s.handleDocDelete)
+	s.mux.HandleFunc("PUT /v1/indices/{name}/docs/{key...}", s.handleDocUpsert)
+	s.mux.HandleFunc("GET /v1/indices/{name}/docs/{key...}", s.handleDocGet)
+	s.mux.HandleFunc("DELETE /v1/indices/{name}/docs/{key...}", s.handleDocDelete)
 	s.mux.HandleFunc("POST /v1/indices/{name}/docs/bulk", s.handleBulk)
 	s.mux.HandleFunc("GET /v1/indices/{name}/docs/{key}/terms", s.handleDocTerms)
 

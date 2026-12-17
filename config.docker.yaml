@@ -11,7 +11,7 @@ server:
   token: ""
 
 data:
-  path: "/data"
+  path: "/opt/searchd/data"
   sync: interval
   memtable_bytes: 100663296
   segment_docs: 25000

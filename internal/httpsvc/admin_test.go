@@ -242,3 +242,22 @@ func TestAdminUIReferencesResolve(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminThemeSupport 管理台应支持深色/浅色主题切换。
+func TestAdminThemeSupport(t *testing.T) {
+	for _, want := range []string{
+		`:root[data-theme="light"]`, // 浅色主题变量
+		`--bg:#f5f7fa`,              // 浅色背景
+		`id="themeToggle"`,          // 切换按钮
+		`prefers-color-scheme`,      // 首次跟随系统
+		`searchd_theme`,             // 选择持久化到 localStorage
+	} {
+		if !strings.Contains(adminHTML, want) {
+			t.Fatalf("管理台缺少主题相关标记 %q", want)
+		}
+	}
+	// 主题按钮必须被脚本引用（否则点了没反应）
+	if !strings.Contains(adminHTML, `$("themeToggle")`) {
+		t.Fatal("themeToggle 按钮没有被脚本绑定")
+	}
+}

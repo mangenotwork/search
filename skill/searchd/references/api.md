@@ -145,7 +145,10 @@
 }
 ```
 
-- `key` 由你定（建议 `post-<id>`）；URL 路径里的 key 需要 URL 编码（含中文/空格时）。
+- `key` 由你定（建议 `post-<id>`）；URL 路径里的 key **必须由客户端编码**
+  （`encodeURIComponent` / `url.PathEscape`），服务端解码一次后得到原始 key。
+- **key 允许包含 `/`**（层级 key）：PUT/GET/DELETE 用通配路由支持；空 key → 400。
+  B 端点（`/docs/{key}/terms`）只支持单段 key。
 - 同 key 再写 = **全量覆盖**，旧版本立即不可见。
 - `fields` 值可以是字符串或字符串数组（数组需该字段 `multi_value != false`）。
 - 单文档体积上限 4MB（字段值合计）；请求体上限由 `server.max_body_bytes` 控制（默认 32MB）。

@@ -37,17 +37,22 @@ func (s *Server) handleDocUpsert(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, r, err)
 		return
 	}
+	key, kerr := docKey(r)
+	if kerr != nil {
+		writeEngineError(w, r, kerr)
+		return
+	}
 	var body docBody
 	if err := decodeJSON(r, &body); err != nil {
 		WriteError(w, r, err)
 		return
 	}
-	result, err := ix.UpsertDocument(body.toDocument(r.PathValue("key")))
+	result, err := ix.UpsertDocument(body.toDocument(key))
 	if err != nil {
 		writeEngineError(w, r, err)
 		return
 	}
-	WriteOK(w, r, map[string]any{"key": r.PathValue("key"), "result": result})
+	WriteOK(w, r, map[string]any{"key": key, "result": result})
 }
 
 func (s *Server) handleDocGet(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +61,12 @@ func (s *Server) handleDocGet(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, r, err)
 		return
 	}
-	doc, err := ix.GetDoc(r.PathValue("key"))
+	key, kerr := docKey(r)
+	if kerr != nil {
+		writeEngineError(w, r, kerr)
+		return
+	}
+	doc, err := ix.GetDoc(key)
 	if err != nil {
 		writeEngineError(w, r, err)
 		return
@@ -75,12 +85,17 @@ func (s *Server) handleDocDelete(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, r, err)
 		return
 	}
-	deleted, err := ix.Delete(r.PathValue("key"))
+	key, kerr := docKey(r)
+	if kerr != nil {
+		writeEngineError(w, r, kerr)
+		return
+	}
+	deleted, err := ix.Delete(key)
 	if err != nil {
 		writeEngineError(w, r, err)
 		return
 	}
-	WriteOK(w, r, map[string]any{"key": r.PathValue("key"), "deleted": deleted})
+	WriteOK(w, r, map[string]any{"key": key, "deleted": deleted})
 }
 
 type bulkDelete struct {
@@ -220,16 +235,34 @@ func (s *Server) handleDocTerms(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, r, err)
 		return
 	}
+	key, kerr := docKey(r)
+	if kerr != nil {
+		writeEngineError(w, r, kerr)
+		return
+	}
 	terms := splitCSV(r.URL.Query().Get("terms"))
 	if len(terms) == 0 {
 		writeEngineError(w, r, engine.BadRequest("缺少 terms 参数"))
 		return
 	}
 	fields := splitCSV(r.URL.Query().Get("fields"))
-	matches, err := ix.TermPositions(r.PathValue("key"), terms, fields)
+	matches, err := ix.TermPositions(key, terms, fields)
 	if err != nil {
 		writeEngineError(w, r, err)
 		return
 	}
-	WriteOK(w, r, map[string]any{"key": r.PathValue("key"), "matches": matches})
+	WriteOK(w, r, map[string]any{"key": key, "matches": matches})
+}
+
+// docKey 取路径里的 key 并做基本校验。
+//
+// 客户端应先用 url.PathEscape / encodeURIComponent 编码 key；Go 的 ServeMux 会解码一次，
+// 因此这里拿到的是原始 key（中文、空格、"/" 都可用）。key 允许包含 "/"（层级 key），
+// 路由用 {key...} 通配匹配；但 B 端点（/docs/{key}/terms）只支持单段 key。
+func docKey(r *http.Request) (string, error) {
+	k := r.PathValue("key")
+	if strings.TrimSpace(k) == "" {
+		return "", engine.BadRequest("key 不能为空")
+	}
+	return k, nil
 }

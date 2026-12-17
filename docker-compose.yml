@@ -1,0 +1,52 @@
+# searchd 单机部署（docker compose）
+#
+# 用法：
+#   docker compose up -d           # 构建并启动
+#   docker compose logs -f         # 看日志
+#   docker compose down            # 停止（数据保留在 volume）
+#   docker compose down -v         # 停止并删除数据（谨慎）
+#
+# 数据目录：宿主机 volume -> 容器 /opt/searchd/data
+# 配置：容器内 /etc/searchd/config.yaml（镜像内置 config.docker.yaml）
+
+services:
+  searchd:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${SEARCHD_VERSION:-v1.0.2}
+        COMMIT: ${SEARCHD_COMMIT:-unknown}
+        BUILD_DATE: ${SEARCHD_BUILD_DATE:-unknown}
+    image: searchd:${SEARCHD_VERSION:-v1.0.2}
+    container_name: searchd
+    restart: unless-stopped
+    ports:
+      - "${SEARCHD_PORT:-18888}:18888"
+    environment:
+      # 时区（日志时间戳用），按需改
+      TZ: ${TZ:-Asia/Shanghai}
+      # 如需用环境变量覆盖配置，取消注释（前缀 SEARCHD_）
+      # SEARCHD_SERVER_TOKEN: "your-secret"
+      # SEARCHD_SERVER_RATE_LIMIT_QPS: "50"
+      # SEARCHD_LOG_LEVEL: "info"
+    volumes:
+      # 索引数据（持久化）
+      - searchd-data:/opt/searchd/data
+      # 想用自定义配置时取消注释（注意 data.path 要指向 /opt/searchd/data）
+      # - ./config.docker.yaml:/etc/searchd/config.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:18888/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    # 资源限制（按机器规格调整；1M 文档建议内存 ≥2G）
+    # deploy:
+    #   resources:
+    #     limits:
+    #       memory: 2g
+
+volumes:
+  searchd-data:
+    driver: local

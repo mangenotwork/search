@@ -1,5 +1,42 @@
 # 变更记录
 
+## v1.0.2 — 2026-12-17
+
+小版本迭代：写入路径的 key 编码、Docker 数据目录规范、compose 部署、管理台主题、文档补项目介绍。
+
+### 修复与增强
+
+1. **写入路径支持编码后的 key，并支持含 `/` 的层级 key**
+   - 文档路由改为 `{key...}` 通配：`PUT/GET/DELETE /v1/indices/{name}/docs/{key}` 支持 `2026/12/post-1` 这类 key。
+   - 服务端按 Go 的路径语义**解码一次**后得到原始 key：中文、空格、`#`、`%` 都能正确写入与读取。
+   - 空 key（`PUT /docs/`）明确返回 **400**（此前走通配会落到 key=""）。
+   - B 端点（`/docs/{key}/terms`）保持单段 key，且**不会被通配路由抢走**（有专门测试锁定）。
+   - 文档与 skill 明确：**编码仍由客户端负责**（`encodeURIComponent` / `url.PathEscape`）。
+
+2. **Docker 数据目录规范化**
+   - 数据目录从 `/data` 改为 **`/opt/searchd/data`**（`VOLUME`、`config.docker.yaml` 的 `data.path`、README 一致）。
+   - 运行目录 `WORKDIR /opt/searchd`，配置仍在 `/etc/searchd/config.yaml`。
+
+3. **新增 `docker-compose.yml`**
+   - 一键 `docker compose up -d`；端口、镜像 tag、时区可用环境变量覆盖。
+   - volume `searchd-data` → `/opt/searchd/data`；内置 healthcheck 与 `restart: unless-stopped`。
+   - 注释里给出自定义配置挂载与资源限制的写法。
+
+4. **管理台支持浅色主题**
+   - 右上角「浅色 / 深色」切换按钮；选择持久化到 `localStorage`。
+   - 首次打开跟随系统 `prefers-color-scheme`。
+   - 全部硬编码颜色收进 CSS 变量，两套主题（深色/浅色）完整定义，高亮底色也做了区分。
+
+5. **对接指南补充「这是什么」章节**
+   - 在 §1 之前新增 §0：一句话定位、它是什么（12 项能力）、它不是什么（8 条边界）、何时该用/不该用。
+   - 原 §2 里的「它不是什么」合并进 §0，避免重复。
+
+### 测试
+
+- 新增 `internal/httpsvc/dockey_test.go`：中文 key、空格、`%`、`#` 的编码还原；含 `/` 的层级 key 读写删；terms 路由不被通配抢占；空 key → 400。
+- 新增 `TestAdminThemeSupport`：浅色变量、切换按钮、`prefers-color-scheme`、持久化键存在，且按钮被脚本绑定。
+- 既有 88 条 `cmd/apicheck` 用例与 16 项 skill 冒烟脚本全部回归通过。
+
 ## v1.0.1 — 2026-12-16
 
 新增**Web 管理台**：浏览器打开 `http://<host>:<port>/admin` 即可调试查询、查看数据与资源占用。

@@ -8,6 +8,16 @@
 :root{
   --bg:#0f1418; --panel:#161d23; --panel2:#1c252d; --line:#27323c;
   --fg:#d7e2ea; --dim:#8a9aa8; --accent:#4ea1ff; --ok:#3ecf8e; --warn:#e0b44a; --err:#ef6b6b;
+  --accent2:#7fd0ff; --btn-fg:#04121f;
+  --ok-line:#245c46; --err-line:#5c2626;
+  --hl-bg:#2b4a2f; --hl-fg:#a8f0bb;
+}
+:root[data-theme="light"]{
+  --bg:#f5f7fa; --panel:#ffffff; --panel2:#f0f3f7; --line:#d8e0e8;
+  --fg:#1c2836; --dim:#5d6d7e; --accent:#1f6feb; --ok:#1a7f4b; --warn:#8a6100; --err:#b3261e;
+  --accent2:#79aef8; --btn-fg:#ffffff;
+  --ok-line:#9fd3b6; --err-line:#f0b4ae;
+  --hl-bg:#fff1a8; --hl-fg:#5c4a00;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 ui-sans-serif,system-ui,"Segoe UI","Microsoft YaHei",sans-serif}
@@ -27,14 +37,14 @@ main{padding:16px 18px 40px;display:grid;gap:14px;grid-template-columns:repeat(1
 .kv b{color:var(--dim);font-weight:500;white-space:nowrap}
 .kv span{text-align:right;font-variant-numeric:tabular-nums}
 .bar{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden;margin-top:6px}
-.bar > i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#7fd0ff)}
+.bar > i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2))}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{color:var(--dim);font-weight:500}
 td.mono,pre,textarea,input,select{font-family:ui-monospace,SFMono-Regular,Consolas,"Cascadia Mono",monospace}
 input,select,textarea{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:13px;width:100%}
 textarea{resize:vertical;min-height:70px}
-button{background:var(--accent);color:#04121f;border:0;border-radius:7px;padding:7px 12px;font-weight:600;cursor:pointer}
+button{background:var(--accent);color:var(--btn-fg);border:0;border-radius:7px;padding:7px 12px;font-weight:600;cursor:pointer}
 button.ghost{background:transparent;color:var(--fg);border:1px solid var(--line);font-weight:500}
 button:disabled{opacity:.5;cursor:not-allowed}
 .row{display:grid;gap:10px;grid-template-columns:repeat(6,1fr)}
@@ -42,12 +52,12 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .field label{display:block;font-size:12px;color:var(--dim);margin-bottom:4px}
 pre{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;max-height:340px;margin:8px 0 0;font-size:12px}
 .pill{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--line);font-size:11px;color:var(--dim)}
-.pill.ok{color:var(--ok);border-color:#245c46}.pill.err{color:var(--err);border-color:#5c2626}
+.pill.ok{color:var(--ok);border-color:var(--ok-line)}.pill.err{color:var(--err);border-color:var(--err-line)}
 .hit{border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin-bottom:8px;background:var(--panel2)}
 .hit .k{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--accent)}
 .hit .s{float:right;font-variant-numeric:tabular-nums;color:var(--dim);font-size:12px}
 .hit .t{margin-top:3px;font-size:13px}
-.hit em{font-style:normal;background:#2b4a2f;color:#a8f0bb;border-radius:3px;padding:0 2px}
+.hit em{font-style:normal;background:var(--hl-bg);color:var(--hl-fg);border-radius:3px;padding:0 2px}
 .hit .m{margin-top:6px;font-size:11px;color:var(--dim)}
 .muted{color:var(--dim);font-size:12px}
 .right{text-align:right}
@@ -67,6 +77,7 @@ footer{padding:10px 18px;color:var(--dim);font-size:12px;border-top:1px solid va
   <label class="muted" for="token">token</label>
   <input id="token" placeholder="服务开启鉴权时填写" style="width:220px" autocomplete="off">
   <button class="ghost" id="saveToken">保存</button>
+  <button class="ghost" id="themeToggle" title="切换浅色/深色主题">浅色</button>
   <button id="refresh">刷新</button>
 </header>
 
@@ -473,8 +484,37 @@ footer{padding:10px 18px;color:var(--dim);font-size:12px;border-top:1px solid va
       .catch(function(e){ setMsg("ixMsg", "重建联想失败：" + e.message, true); });
   }
 
+  // ---------- 主题（深色 / 浅色）----------
+  var THEME_KEY = "searchd_theme";
+  function applyTheme(t){
+    document.documentElement.dataset.theme = t;
+    var btn = $("themeToggle");
+    if (btn) {
+      btn.textContent = t === "light" ? "深色" : "浅色";
+      btn.title = t === "light" ? "切换到深色主题" : "切换到浅色主题";
+      btn.setAttribute("aria-pressed", t === "light" ? "true" : "false");
+    }
+  }
+  function currentTheme(){
+    return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  }
+  (function initTheme(){
+    var saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (e) {}
+    var prefersLight = false;
+    try {
+      prefersLight = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+    } catch (e) {}
+    applyTheme(saved === "light" || saved === "dark" ? saved : (prefersLight ? "light" : "dark"));
+  })();
+
   // ---------- 事件绑定 ----------
   $("token").value = token;
+  $("themeToggle").onclick = function(){
+    var next = currentTheme() === "light" ? "dark" : "light";
+    applyTheme(next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+  };
   $("saveToken").onclick = function(){
     token = $("token").value.trim();
     localStorage.setItem("searchd_token", token);
