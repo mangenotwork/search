@@ -1,6 +1,6 @@
 ﻿# 变更记录
 
-## v1.0.5（文档 + 脚本）— 2026-12-17
+## v1.0.5 — 2026-12-17
 
 新增 **AI 对接落地案例文档**：[docs/CASES-ai-integration.md](docs/CASES-ai-integration.md)
 
@@ -31,6 +31,22 @@ skill 原来只有"部署形态"的零散命令，没有安装/部署能力。�
   `-WithToken` 生成 token 后 `401/200/200`（无 token / Bearer / X-API-Token）、`/admin` 200；
   already-running 检测 exit 0；docker/compose 无 Docker 时给出明确失败与替代方案。
   `install.sh` 通过 bash 语法检查、`--help`、`--mode binary --no-start` 生成配置（本机无 Linux 环境，未做启动实测）。
+
+### 版本号统一到 v1.0.5
+
+整个项目的版本口径全部对齐到 `v1.0.5`（此前代码自报 v1.0.4、CHANGELOG 已写 v1.0.5，存在不一致）：
+
+- 代码默认值：`pkg/version.Version = "v1.0.5"`（未注入 ldflags 时也自报该版本）
+- 构建：`Dockerfile` 的 `ARG VERSION=v1.0.5`；`docker-compose.yml` 的镜像 tag 默认 `v1.0.5`
+- 仓库门面：`README.md` 版本行
+- 文档示例（都代表"当前服务输出"）：`docs/INTEGRATION-GUIDE.md` 的 healthz/文档版本、
+  `docs/TESTCASES-it-articles.md` 的 healthz 与根路径回显、`docs/CASES-ai-integration.md` 的"当前版本"、
+  `skill/searchd/SKILL.md` 的 healthz 期望值、`references/api.md` 的 healthz/根路径/管理台版本、
+  `references/ops-and-config.md` 的 `-version` 输出、`recipes/install-and-deploy.md` 的 healthz 示例
+- git tag `v1.0.5`
+
+> 功能性表述（"v1.0.4 起自动标签""v1.0.2 起容器数据目录改为 /opt/searchd/data"）保留原版本号，
+> 因为那是**功能引入的版本**，不是当前版本。案例截图里的 v1.0.1 同理（历史记录）。
 
 ## v1.0.4 — 2026-12-17
 

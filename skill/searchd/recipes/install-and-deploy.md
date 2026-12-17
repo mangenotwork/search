@@ -136,7 +136,7 @@ runtime:
 ```bash
 B=http://127.0.0.1:18888
 
-curl -s $B/healthz                      # {"status":"ok","version":"v1.0.4",...}
+curl -s $B/healthz                      # {"status":"ok","version":"v1.0.5",...}
 curl -s $B/admin -o /dev/null -w '%{http_code}\n'   # 200（页面免鉴权）
 curl -s -H "Authorization: Bearer $TOKEN" $B/v1/indices   # 带 token 时
 ```

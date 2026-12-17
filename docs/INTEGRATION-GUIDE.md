@@ -1,7 +1,7 @@
 # searchd 对接开发指南
 
 > 面向**开发人员**。读完这份文档，你可以独立完成：建索引 → 导入数据 → 实现搜索/高亮/联想 → 上线运维。
-> 文档对应版本：**v1.0.4**。服务地址示例统一用 `http://127.0.0.1:18888`。
+> 文档对应版本：**v1.0.5**。服务地址示例统一用 `http://127.0.0.1:18888`。
 >
 > 想给 AI 用的版本见 [skill/searchd/SKILL.md](../skill/searchd/SKILL.md)；
 > 两个真实落地案例（提示词、验证数据、截图）见 [CASES-ai-integration.md](CASES-ai-integration.md)；
@@ -120,7 +120,7 @@ docker compose up -d
 
 ```bash
 curl http://127.0.0.1:18888/healthz
-# {"status":"ok","version":"v1.0.2","uptime_ms":1234,"indices":[],"disk_writable":true}
+# {"status":"ok","version":"v1.0.5","uptime_ms":1234,"indices":[],"disk_writable":true}
 ```
 
 > `/healthz` 是**裸响应**，没有 `code/msg/data` 信封。其它接口都是统一信封，别用同一个解析器。

@@ -16,7 +16,7 @@
 ./searchd -config config.yaml
 
 # 版本（必须与 /healthz 的 version 一致）
-./searchd -version      # searchd v1.0.4 (commit xxxx, built ...)
+./searchd -version      # searchd v1.0.5 (commit xxxx, built ...)
 
 # Docker（数据目录固定 /opt/searchd/data，容器内监听 18888）
 docker build -t searchd .

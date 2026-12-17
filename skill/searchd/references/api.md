@@ -1,4 +1,4 @@
-﻿# searchd HTTP API 参考
+# searchd HTTP API 参考
 
 所有路径以 `/v1` 开头。除 `/healthz` 外，响应统一为：
 
@@ -19,14 +19,14 @@
 ### `GET /healthz` （免鉴权，**裸响应**）
 
 ```json
-{"status":"ok","version":"v1.0.2","uptime_ms":12345,"indices":["blog"],"disk_writable":true}
+{"status":"ok","version":"v1.0.5","uptime_ms":12345,"indices":["blog"],"disk_writable":true}
 ```
 
 `status=error` + HTTP 503 表示磁盘不可写等异常，应视为服务不可用。
 
 ### `GET /` （免鉴权）
 
-`{"code":0,"data":{"service":"searchd","version":"v1.0.2","docs":"/healthz"}}`
+`{"code":0,"data":{"service":"searchd","version":"v1.0.5","docs":"/healthz"}}`
 
 ### `GET /admin` （免鉴权，HTML）
 
@@ -36,8 +36,8 @@
 
 ```json
 {"code":0,"data":{
-  "version":"v1.0.2 (commit ..., built ...)",
-  "version_short":"v1.0.2",
+  "version":"v1.0.5 (commit ..., built ...)",
+  "version_short":"v1.0.5",
   "uptime_ms":6873,
   "runtime":{"num_cpu":12,"gomaxprocs":12,"goroutines":7,"go_version":"go1.25.0",
              "num_gc":1,"last_gc_ms_ago":6864.5,"gc_percent":100,"memory_limit_mb":0},

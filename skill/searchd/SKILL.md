@@ -1,4 +1,4 @@
-﻿---
+---
 name: searchd
 description: 为已部署的 searchd 轻量级倒排搜索服务开发检索功能：接入全文搜索、高亮、命中位置、词项/拼音联想、分页与排序，或排查 searchd 的接口错误、性能与部署问题。适用于博客、内容站、文档站、后台管理系统把搜索能力接进自己的项目。
 ---
@@ -15,7 +15,7 @@ searchd 是一个**单机 HTTP 倒排搜索服务**（不是库，没有 SDK）�
 ```bash
 # 1) 服务是否活着（/healthz 是裸响应，没有 code/msg 信封）
 curl -s http://127.0.0.1:18888/healthz
-# 期望：{"status":"ok","version":"v1.0.4","uptime_ms":...,"indices":[...],"disk_writable":true}
+# 期望：{"status":"ok","version":"v1.0.5","uptime_ms":...,"indices":[...],"disk_writable":true}
 
 # 2) 有哪些索引
 curl -s http://127.0.0.1:18888/v1/indices
