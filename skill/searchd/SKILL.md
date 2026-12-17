@@ -15,7 +15,7 @@ searchd 是一个**单机 HTTP 倒排搜索服务**（不是库，没有 SDK）�
 ```bash
 # 1) 服务是否活着（/healthz 是裸响应，没有 code/msg 信封）
 curl -s http://127.0.0.1:18888/healthz
-# 期望：{"status":"ok","version":"v1.0.2","uptime_ms":...,"indices":[...],"disk_writable":true}
+# 期望：{"status":"ok","version":"v1.0.4","uptime_ms":...,"indices":[...],"disk_writable":true}
 
 # 2) 有哪些索引
 curl -s http://127.0.0.1:18888/v1/indices
@@ -31,6 +31,24 @@ curl -s http://127.0.0.1:18888/v1/indices/<索引名>
   用 `curl -H "Authorization: Bearer $TOKEN"` 或 `-H "X-API-Token: $TOKEN"`。
 
 以上任意一项失败，**不要凭空假设接口可用**，先按 [references/troubleshooting.md](references/troubleshooting.md) 排查。
+
+### 0.5 服务还没部署？
+
+如果 `/healthz` 探测不通、或用户明确说"还没装"，**先部署再写业务代码**，用
+[recipes/install-and-deploy.md](recipes/install-and-deploy.md)。最省事的是仓库自带的一键脚本：
+
+```powershell
+# Windows：go 模式（也可 -Mode binary / docker / compose），自动生成配置并自检
+powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Port 18888
+```
+
+```bash
+# Linux / macOS
+./scripts/install.sh --port 18888
+```
+
+脚本会自动完成：端口预检 → 目录准备 → 编译/取镜像 → **生成 config.yaml** → 启动 → 轮询 `/healthz` → 输出接入信息。
+不要自己手写配置去猜字段（缺项虽有默认值，但端口/数据目录写错会导致"起来了却连不上"）。
 
 ## 1. 心智模型（决定你的代码怎么写）
 
@@ -54,6 +72,7 @@ curl -s http://127.0.0.1:18888/v1/indices/<索引名>
 | 做搜索框联想（词项/拼音/首字母） | [references/suggest.md](references/suggest.md) |
 | 用/调自动标签 | [references/api.md](references/api.md) 自动标签章 |
 | 部署、配置、备份、监控、鉴权、限流 | [references/ops-and-config.md](references/ops-and-config.md) |
+| **还没部署 / 要装到新机器** | [recipes/install-and-deploy.md](recipes/install-and-deploy.md)（含 `scripts/install.ps1` / `install.sh`） |
 | 报错了 | [references/troubleshooting.md](references/troubleshooting.md) |
 | **博客/内容站从零接搜索** | [recipes/blog-search.md](recipes/blog-search.md) ← 首选 |
 | 前端搜索框与结果页 | [recipes/frontend-integration.md](recipes/frontend-integration.md) |

@@ -19,14 +19,17 @@ skill/searchd/
 │   ├── ops-and-config.md           # 部署、配置项、容量参考、鉴权限流、备份、监控、限制
 │   └── troubleshooting.md          # 现象→原因→动作 排错表
 ├── recipes/
+│   ├── install-and-deploy.md       # **安装与部署**：go/binary/docker/compose 四模式 + 自动配置 + 自检
 │   ├── blog-search.md              # 博客/内容站端到端接入（建索引→回填→搜索→高亮→联想）
 │   ├── frontend-integration.md     # 前端：防抖、请求取消、下拉、高亮安全渲染、分页
 │   └── backend-sync.md             # 后端同步：发布/更新/删除钩子、批量回填、重试、对账
 └── scripts/
+    ├── install.ps1                 # 一键安装（Windows）：编译/取二进制/起容器 + 生成配置 + 自检
+    ├── install.sh                  # 一键安装（Linux/macOS）：同上
     └── smoke.ps1                   # 冒烟验证（16 项，写操作只碰临时索引）
 ```
 
-全部为 Markdown + 一个 PowerShell 脚本，无二进制、无网络依赖。
+Markdown 为主 + 两个安装脚本 + 一个冒烟脚本，无二进制、无网络依赖。
 
 ## 安装
 
@@ -60,6 +63,8 @@ Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"
 
 ## 使用流程（AI 会照做）
 
+0. **还没部署就先部署**：读 `recipes/install-and-deploy.md`，用 `scripts/install.ps1` / `install.sh`
+   一键装好（自动生成配置 + 自检 `/healthz`）。已部署则跳到下一步。
 1. 读 `SKILL.md` 第 0 节，确认服务可达、版本、目标索引存在。
 2. 按第 2 节决策树，读需要的 `references/*`。
 3. 按 `recipes/blog-search.md` 的步骤实现（建索引 → client → 生命周期钩子 → 暴露 `/api/search` → 前端）。

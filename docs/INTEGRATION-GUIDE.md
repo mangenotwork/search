@@ -87,13 +87,34 @@
 
 ### 1.1 启动服务
 
+**最省事：用一键安装脚本**（自动生成配置 + 启动后自检，支持 go/binary/docker/compose 四种模式）：
+
+```powershell
+# Windows：go 模式（需 Go 1.22+）
+powershell -ExecutionPolicy Bypass -File <repo>\skill\searchd\scripts\install.ps1 -Port 18888
+```
+
+```bash
+# Linux / macOS
+<repo>/skill/searchd/scripts/install.sh --port 18888
+```
+
+手工启动也行：
+
 ```bash
 # 单二进制，无外部依赖
 ./searchd -config config.yaml
 
-# 或 Docker
-docker run -d -p 18888:18888 -v searchd-data:/data --name searchd searchd
+# 或 Docker（数据目录固定 /opt/searchd/data）
+docker build -t searchd . && docker run -d -p 18888:18888 \
+  -v searchd-data:/opt/searchd/data --name searchd searchd
+
+# 或 compose
+docker compose up -d
 ```
+
+> 部署细节（四种模式对比、脚本参数、容器路径约束、失败排查）见
+> [../skill/searchd/recipes/install-and-deploy.md](../skill/searchd/recipes/install-and-deploy.md)。
 
 确认活着：
 

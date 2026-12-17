@@ -23,7 +23,7 @@
 
 | 步骤 | 做什么 |
 |---|---|
-| **① 起服务** | `docker compose up -d`（或直接跑二进制），拿到 `http://127.0.0.1:18888` |
+| **① 起服务** | 一键脚本（推荐）：`powershell -File skill/searchd/scripts/install.ps1`（Windows）/ `./skill/searchd/scripts/install.sh`（Linux·macOS），自动生成配置并自检；也可 `docker compose up -d` 或直接跑二进制 |
 | **② 装 Skill** | 把 `skill/searchd/` 复制到 AI 工具的 skills 目录，或放进你的项目仓库（`.ai/skills/searchd/`） |
 | **③ 说一句话** | 「给这个博客加站内搜索，用已部署的 searchd（http://127.0.0.1:18888）」 |
 
@@ -386,6 +386,36 @@ SEARCHD_SERVER_ADDR=0.0.0.0:18000 SEARCHD_DATA_PATH=/var/lib/searchd ./searchd
 | `server.ingest_timeout` | 300s | 写入侧超时（替代 HTTP WriteTimeout，避免长 bulk 被断连） |
 | `log.slow_query_ms` | 50 | 超过即记录慢查询 |
 | `suggest.pinyin` | true | 拼音/首字母联想 |
+
+## 5.9 一键安装脚本（v1.0.5）
+
+不想手写配置：用 skill 自带的安装脚本，四种模式 + 自动生成 `config.yaml` + 启动后自检 `/healthz`。
+
+```powershell
+# Windows：go 模式（需 Go 1.22+）；也可 -Mode binary / docker / compose
+powershell -ExecutionPolicy Bypass -File .\skill\searchd\scripts\install.ps1 -Port 18888
+
+# 换端口 + 自动生成 token（开鉴权）
+powershell -ExecutionPolicy Bypass -File .\skill\searchd\scripts\install.ps1 -Port 19000 -WithToken
+```
+
+```bash
+# Linux / macOS
+./skill/searchd/scripts/install.sh --port 18888
+./skill/searchd/scripts/install.sh --mode docker --install-dir /opt/searchd
+```
+
+| 模式 | 说明 |
+|---|---|
+| `go`（默认） | 从源码 `go build` 并启动 |
+| `binary` | 用现成二进制（`-Binary` 指定） |
+| `docker` | 构建镜像 + `docker run`，挂载数据与配置 |
+| `compose` | 生成 compose 文件后 `docker compose up -d` |
+
+脚本会做端口预检（已在跑则不重复部署）、自动生成配置（端口/数据目录/可选 token/常用调参）、
+启动并轮询 `/healthz`，失败时打印日志尾部告诉你原因。详见
+[skill/searchd/recipes/install-and-deploy.md](skill/searchd/recipes/install-and-deploy.md)。
+
 
 ## 6. Docker
 

@@ -4,20 +4,31 @@
 
 单二进制、无外部依赖、无 CGO。支持 Windows / Linux（容器镜像也可用）。
 
+**一键安装（推荐）**：`scripts/install.ps1`（Windows）/ `scripts/install.sh`（Linux/macOS），
+支持 `go`（源码编译）/ `binary`（现成二进制）/ `docker` / `compose` 四种模式，
+自动生成 `config.yaml` 并做 `/healthz` 自检。详见
+[../recipes/install-and-deploy.md](../recipes/install-and-deploy.md)。
+
+手工三条路径：
+
 ```bash
 # 直接运行
 ./searchd -config config.yaml
 
-# 版本
-./searchd -version      # searchd v1.0.2 (commit xxxx, built ...)
+# 版本（必须与 /healthz 的 version 一致）
+./searchd -version      # searchd v1.0.4 (commit xxxx, built ...)
 
-# Docker
+# Docker（数据目录固定 /opt/searchd/data，容器内监听 18888）
 docker build -t searchd .
-docker run -d -p 18888:18888 -v searchd-data:/data --name searchd searchd
-curl http://127.0.0.1:18888/healthz
+docker run -d --name searchd -p 18888:18888 \
+  -v searchd-data:/opt/searchd/data searchd
+
+# docker compose（仓库自带）
+docker compose up -d
 ```
 
-数据目录由 `data.path` 指定（Docker 镜像默认 `/data`）。
+数据目录由 `data.path` 指定；**镜像内默认 `/opt/searchd/data`**（v1.0.2 起，不再是 `/data`）。
+容器里改配置时，`data.path` 必须仍然指向 `/opt/searchd/data`，否则数据不会落到挂载卷。
 
 ## 2. 配置（`config.yaml`）
 

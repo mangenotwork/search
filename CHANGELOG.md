@@ -1,5 +1,37 @@
 ﻿# 变更记录
 
+## v1.0.5（文档 + 脚本）— 2026-12-17
+
+新增 **AI 对接落地案例文档**：[docs/CASES-ai-integration.md](docs/CASES-ai-integration.md)
+
+- 案例一：201 篇法律科普文章库 → 带联想/高亮/分页/版本筛选的 Web 阅读站
+  （AI 先读完 12 份 skill 文件再动手；`live_docs=201` 对账；修了 XSS 与实体二次转义两处隐患）
+- 案例二：15 篇体育文明史博客 → 从零建站 + 部署 searchd + bulk 导入 + 前端
+  （`docs=15`；`q=举国体制` 命中 8；`q=世界杯` 命中 6；冒烟 16/16；附 build_blog.py / ingest.py / 一键启动脚本）
+- 含：可复用提示词原文、部署形态、验证口径、AI 执行七步路径、接入检查清单、
+  AI 常犯偏差与对策表、管理台三张截图用法、适用与不适用边界
+- 15 张真实截图存放在 `docs/images/cases/`（等比 1100px + 调色板压缩，共约 1.7 MB）
+- 入口：README §0「看真实案例」、对接指南开头、skill/README.md
+
+### 新增：一键安装脚本（补齐 skill 的部署能力）
+
+skill 原来只有"部署形态"的零散命令，没有安装/部署能力。本次补齐：
+
+- `skill/searchd/scripts/install.ps1`（Windows）/ `install.sh`（Linux/macOS）：四种模式
+  `go`（源码编译）/ `binary`（现成二进制）/ `docker` / `compose`，自动完成
+  端口预检 → 目录准备 → 取二进制/镜像 → **生成 config.yaml** → 启动 → `/healthz` 自检 → 输出接入信息；
+  支持 `-Port` / `-Bind` / `-WithToken`（随机 token）/ `-Force` / `-NoStart` / `-WaitSeconds`；
+  端口上已有实例时识别并直接返回，不重复部署；失败时打印容器或进程日志尾部与常见原因。
+- `skill/searchd/recipes/install-and-deploy.md`：AI 面向的部署配方（模式选择、参数表、脚本做了什么、
+  生成配置逐项说明、部署后验证、手工三条路径、容器三约束、失败排查、升级/多实例/卸载）。
+- SKILL.md 新增 §0.5「服务还没部署？」与决策树行；ops-and-config 修正 v1.0.2 起容器数据目录为
+  `/opt/searchd/data`（原文档仍写 `/data`，且版本号过期）。
+
+实测（Windows）：go 模式编译启动 → `/healthz` 200、写读文档含 `auto_tags`；binary 模式准备与重复执行（配置保留）；
+  `-WithToken` 生成 token 后 `401/200/200`（无 token / Bearer / X-API-Token）、`/admin` 200；
+  already-running 检测 exit 0；docker/compose 无 Docker 时给出明确失败与替代方案。
+  `install.sh` 通过 bash 语法检查、`--help`、`--mode binary --no-start` 生成配置（本机无 Linux 环境，未做启动实测）。
+
 ## v1.0.4 — 2026-12-17
 
 **新增自动提取与归类标签**：写入时自动从正文提取"最合理的几个标签"，写到派生字段。
@@ -46,19 +78,6 @@
   `SKILL.md`（心智模型 + 决策树 + 硬约束第 11 条）同步。
 - **README 结构调整**：把「用 AI Skill 快速接入」提到 **§0** 作为主打路径
   （三步接入 / 可说的话术 / AI 会产出什么 / 为什么敢用 / 两种接入方式对比），手工接入从 §1 开始。
-
-## v1.0.5 (文档) — 2026-12-17
-
-新增 **AI 对接落地案例文档**：[docs/CASES-ai-integration.md](docs/CASES-ai-integration.md)
-
-- 案例一：201 篇法律科普文章库 → 带联想/高亮/分页/版本筛选的 Web 阅读站
-  （AI 先读完 12 份 skill 文件再动手；`live_docs=201` 对账；修了 XSS 与实体二次转义两处隐患）
-- 案例二：15 篇体育文明史博客 → 从零建站 + 部署 searchd + bulk 导入 + 前端
-  （`docs=15`；`q=举国体制` 命中 8；`q=世界杯` 命中 6；冒烟 16/16；附 build_blog.py / ingest.py / 一键启动脚本）
-- 含：可复用提示词原文、部署形态、验证口径、AI 执行七步路径、接入检查清单、
-  AI 常犯偏差与对策表、管理台三张截图用法、适用与不适用边界
-- 15 张真实截图存放在 `docs/images/cases/`（等比 1100px + 调色板压缩，共约 1.7 MB）
-- 入口：README §0「看真实案例」、对接指南开头、skill/README.md
 
 ## v1.0.3 — 2026-12-17
 
