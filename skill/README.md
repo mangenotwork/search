@@ -1,4 +1,4 @@
-# searchd Skill（给 AI 用的接入包）
+﻿# searchd Skill（给 AI 用的接入包）
 
 这个目录是**给 AI 编码助手看的**：把它放进你的项目（或装到 AI 工具的 skills 目录），
 AI 就能基于已经部署好的 searchd 开发搜索功能，而不需要你反复解释接口细节。
@@ -53,6 +53,10 @@ Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"
 ### 方式 C：直接贴上下文
 
 把 `SKILL.md` + `references/api.md` 贴进对话，适合一次性任务。
+
+## 真实落地案例
+
+两个已跑通的案例（提示词、部署形态、验证数据、截图）：[../docs/CASES-ai-integration.md](../docs/CASES-ai-integration.md)
 
 ## 使用流程（AI 会照做）
 

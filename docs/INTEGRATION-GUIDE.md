@@ -1,9 +1,10 @@
-﻿# searchd 对接开发指南
+# searchd 对接开发指南
 
 > 面向**开发人员**。读完这份文档，你可以独立完成：建索引 → 导入数据 → 实现搜索/高亮/联想 → 上线运维。
-> 文档对应版本：**v1.0.2**。服务地址示例统一用 `http://127.0.0.1:18888`。
+> 文档对应版本：**v1.0.4**。服务地址示例统一用 `http://127.0.0.1:18888`。
 >
 > 想给 AI 用的版本见 [skill/searchd/SKILL.md](../skill/searchd/SKILL.md)；
+> 两个真实落地案例（提示词、验证数据、截图）见 [CASES-ai-integration.md](CASES-ai-integration.md)；
 > 全量接口用例见 [TESTCASES-it-articles.md](TESTCASES-it-articles.md)。
 
 ---
