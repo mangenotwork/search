@@ -19,14 +19,14 @@
 ### `GET /healthz` （免鉴权，**裸响应**）
 
 ```json
-{"status":"ok","version":"v1.0.1","uptime_ms":12345,"indices":["blog"],"disk_writable":true}
+{"status":"ok","version":"v1.0.2","uptime_ms":12345,"indices":["blog"],"disk_writable":true}
 ```
 
 `status=error` + HTTP 503 表示磁盘不可写等异常，应视为服务不可用。
 
 ### `GET /` （免鉴权）
 
-`{"code":0,"data":{"service":"searchd","version":"v1.0.1","docs":"/healthz"}}`
+`{"code":0,"data":{"service":"searchd","version":"v1.0.2","docs":"/healthz"}}`
 
 ### `GET /admin` （免鉴权，HTML）
 
@@ -36,8 +36,8 @@
 
 ```json
 {"code":0,"data":{
-  "version":"v1.0.1 (commit ..., built ...)",
-  "version_short":"v1.0.1",
+  "version":"v1.0.2 (commit ..., built ...)",
+  "version_short":"v1.0.2",
   "uptime_ms":6873,
   "runtime":{"num_cpu":12,"gomaxprocs":12,"goroutines":7,"go_version":"go1.25.0",
              "num_gc":1,"last_gc_ms_ago":6864.5,"gc_percent":100,"memory_limit_mb":0},
@@ -78,7 +78,10 @@
 - `fields[].stored`：是否保存原文（`GET doc` 与 `with_fields` 需要它）。
 - `fields[].positions`：是否存位置（高亮与 `matches` 需要它）。默认 true。
 - `fields[].multi_value`：**默认 true**；要拒绝数组必须显式 `false`。
-- `fields[].analyzer`：`zh`（中文分词）、`en`（小写切分）、`keyword`（整串一个词）。
+- `fields[].analyzer`：`zh`（中文分词，词典收录词保持完整、复合短语按词拆、未收录词单字回退）、
+  `en`（按非字母数字切分并小写）、`keyword`（整串一个 term，**不折叠大小写、不 trim 空白**）。
+  `zh`/`en` 折叠大小写（`Go`/`go` 等价），`keyword` 不折叠（`Tech` ≠ `tech`，`" 技术"` ≠ `"技术"`）。
+  枚举/标签字段请用 `keyword`，并在写入前统一 `trim` + 大小写。
 - `fields[].position_gap`：多值之间的序号空洞，默认 100。
 - 非法 analyzer → **400**（建索引时就校验）。
 - 同名重复创建 → **409**。

@@ -9,7 +9,7 @@
 ./searchd -config config.yaml
 
 # 版本
-./searchd -version      # searchd v1.0.1 (commit xxxx, built ...)
+./searchd -version      # searchd v1.0.2 (commit xxxx, built ...)
 
 # Docker
 docker build -t searchd .

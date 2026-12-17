@@ -1,4 +1,4 @@
-﻿# 知识文章语料 — 接口测试用例（手动评估版）
+# 知识文章语料 — 接口测试用例（手动评估版）
 
 本文件对 `D:\知识文章\知识文章` 下全部文章导入后的 `searchd` 服务做**全接口覆盖测试**。
 每条用例给出：目的、可直接复制的请求、预期结果、以及本轮已实测到的真实返回（用于对照）。
@@ -44,8 +44,8 @@ curl.exe -s -G "http://127.0.0.1:18888/v1/indices/it-articles/search" --data-url
 
 | # | 用例 | 请求 | 预期 | 实测 |
 |---|---|---|---|---|
-| 1.1 | 健康检查 | `curl.exe http://127.0.0.1:18888/healthz` | HTTP 200，`status=ok`，含 `version/uptime_ms/indices/disk_writable` | ✅ 返回 `{"status":"ok","version":"v1.0.1","uptime_ms":...,"indices":["it-articles"],"disk_writable":true}`（**裸响应，不带 code/msg 信封**） |
-| 1.2 | 根路径 | `curl.exe http://127.0.0.1:18888/` | HTTP 200，服务名与版本 | ✅ `data={"service":"searchd","version":"v1.0.1","docs":"/healthz"}` |
+| 1.1 | 健康检查 | `curl.exe http://127.0.0.1:18888/healthz` | HTTP 200，`status=ok`，含 `version/uptime_ms/indices/disk_writable` | ✅ 返回 `{"status":"ok","version":"v1.0.2","uptime_ms":...,"indices":["it-articles"],"disk_writable":true}`（**裸响应，不带 code/msg 信封**） |
+| 1.2 | 根路径 | `curl.exe http://127.0.0.1:18888/` | HTTP 200，服务名与版本 | ✅ `data={"service":"searchd","version":"v1.0.2","docs":"/healthz"}` |
 | 1.3 | 索引列表 | `curl.exe http://127.0.0.1:18888/v1/indices` | `data.indices` 含 `it-articles` | ✅ |
 | 1.4 | 索引统计 | `curl.exe http://127.0.0.1:18888/v1/indices/it-articles/stats` | `stats.docs=430`、`live_docs=430`、`segments=1`；`memory` 含 heap 指标 | ✅ `{"docs":430,"live_docs":430,"mem_docs":0,"segments":1}` |
 | 1.5 | 索引详情 | `curl.exe http://127.0.0.1:18888/v1/indices/it-articles` | 含 `schema.fields` 与 `schema.default_fields` | ✅ 字段 `content,file_type,path,title,topic,version`，默认 `title,content` |
@@ -477,7 +477,7 @@ Write-Output ""
 4. **`multi_value` 默认 true**：字段不写该属性就允许数组；要禁止必须显式 `false`。
 5. **短语查询是 AND 近似**：`"类型参数"` 会被当成「同子句内必须都出现」，**不校验相邻位置**（P2 待实现）。
 6. **`positions` 是 rune 偏移**，不是 token 序号；多值用 `value_index` 区分。
-7. **中文分词会把词切开**：`泛型` → `泛`+`型`；因此联想前缀要用词条本身（如 `泛`/`泛化`），
+7. **中文分词结果取决于词典**：收录词保持完整（`技术`/`编程`），未收录词退化成单字（`泛型` → `泛`+`型`），复合短语被拆（`电力负荷预测` → `电力`/`负荷`/`预测`）。因此联想前缀要用真实词条（如 `泛`/`泛化`），
    而搜索 `泛型` 仍然命中。
 8. **联想刷新**：默认 2s 自动刷新（`suggest.refresh_interval`），`POST /suggest/reload` 立即生效。
 9. **`/v1/indices/{name}` 的 `schema.fields` 里 `path` 字段 `indexed:false`**（只存原文，不参与检索）。
