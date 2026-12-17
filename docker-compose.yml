@@ -1,4 +1,4 @@
-# searchd 单机部署（docker compose）
+﻿# searchd 单机部署（docker compose）
 #
 # 用法：
 #   docker compose up -d           # 构建并启动
@@ -15,10 +15,10 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        VERSION: ${SEARCHD_VERSION:-v1.0.2}
+        VERSION: ${SEARCHD_VERSION:-v1.0.3}
         COMMIT: ${SEARCHD_COMMIT:-unknown}
         BUILD_DATE: ${SEARCHD_BUILD_DATE:-unknown}
-    image: searchd:${SEARCHD_VERSION:-v1.0.2}
+    image: searchd:${SEARCHD_VERSION:-v1.0.3}
     container_name: searchd
     restart: unless-stopped
     ports:

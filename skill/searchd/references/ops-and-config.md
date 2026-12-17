@@ -40,6 +40,7 @@ data:
   merge_factor: 8
   merge_max_docs: 50000      # 单次合并文档上限（控内存峰值）
   docstore_cache_bytes: 67108864
+  strip_html: false          # true = 写入时自动清洗可检索字段的 HTML
 
 search:
   warmup_terms: 200          # 启动后预热门词，降低冷启动首查延迟

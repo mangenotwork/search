@@ -19,6 +19,9 @@ type FieldSpec struct {
 	Analyzer    string  `json:"analyzer,omitempty"`
 	MultiValue  bool    `json:"multi_value,omitempty"`
 	PositionGap int     `json:"position_gap,omitempty"`
+	// HTML 为 true 时，写入前把该字段值当作 HTML 清洗成纯文本
+	//（去标签/脚本/注释、解码实体、折叠空白），再进倒排与 stored。
+	HTML bool `json:"html,omitempty"`
 }
 
 // TermInput 是一个已分析的 token（由 analyzer 产出）。

@@ -18,6 +18,7 @@ type fieldSchemaReq struct {
 	Positions   *bool    `json:"positions"`
 	MultiValue  *bool    `json:"multi_value"`
 	PositionGap *int     `json:"position_gap"`
+	HTML        *bool    `json:"html"`
 }
 
 type settingsReq struct {
@@ -88,6 +89,9 @@ func (s *Server) handleIndexCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		if fr.PositionGap != nil {
 			spec.PositionGap = *fr.PositionGap
+		}
+		if fr.HTML != nil {
+			spec.HTML = *fr.HTML
 		}
 		fields = append(fields, spec)
 		if spec.Index {

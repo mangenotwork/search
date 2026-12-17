@@ -4,9 +4,9 @@ package version
 import "fmt"
 
 // 通过 -ldflags "-X github.com/mangenotwork/search/pkg/version.Version=..." 注入。
-// 默认值即正式版本号：未注入时（如本地 `go build`）也自报 v1.0.2，保证各处口径一致。
+// 默认值即正式版本号：未注入时（如本地 `go build`）也自报 v1.0.3，保证各处口径一致。
 var (
-	Version = "v1.0.2"
+	Version = "v1.0.3"
 	Commit  = "unknown"
 	Date    = "unknown"
 )

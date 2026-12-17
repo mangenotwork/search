@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/mangenotwork/search/internal/htmlstrip"
 	"github.com/mangenotwork/search/internal/segment"
 )
 
@@ -257,6 +259,13 @@ func (ix *Index) buildDocInput(doc *Document, fieldByName map[string]segment.Fie
 		}
 		if !spec.MultiValue && len(vals) > 1 {
 			return nil, fmt.Errorf("%w: 字段 %s 不允许多值", ErrInvalidArgument, name)
+		}
+		// HTML 字段在写入前清洗成纯文本（字段级 html 或全局 data.strip_html）。
+		// 清洗发生在分析之前，因此倒排、stored、高亮都基于纯文本。
+		if spec.HTML || (ix.cfg.Data.StripHTML && spec.Index && !strings.EqualFold(spec.Analyzer, "keyword")) {
+			for i := range vals {
+				vals[i] = htmlstrip.Strip(vals[i])
+			}
 		}
 		for _, v := range vals {
 			totalBytes += len(v)

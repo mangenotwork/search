@@ -96,6 +96,9 @@ type DataConfig struct {
 	MergeFactor        int    `yaml:"merge_factor"`
 	MergeMaxDocs       int    `yaml:"merge_max_docs"`
 	DocstoreCacheBytes int64  `yaml:"docstore_cache_bytes"`
+	// StripHTML 为 true 时，写入阶段对所有可检索的非 keyword 字段自动做 HTML 清洗。
+	// 字段级 html 属性可单独开启（优先级更高）。
+	StripHTML bool `yaml:"strip_html"`
 }
 
 type SearchConfig struct {

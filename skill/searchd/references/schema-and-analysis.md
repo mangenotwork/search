@@ -8,6 +8,7 @@
 | `stored` | true | 是否保存原文（`GET doc` / `with_fields`） | 只要检索不要原文时可关；但 `rebuild` 需要 stored |
 | `positions` | true | 是否存位置（高亮、`matches`） | 不需要高亮/位置且省空间时可关 |
 | `multi_value` | **true** | 是否允许数组值 | 要禁止数组必须显式 `false` |
+| `html` | false | 写入前把该值当 HTML 清洗成纯文本 | 正文来自富文本/爬虫时设 `true`；或全局 `data.strip_html: true` |
 | `weight` | 1.0 | BM25 字段权重 | 标题 2–3、标签 1–1.5 |
 | `analyzer` | `zh` | 分词器 | 见下表 |
 | `position_gap` | 100 | 多值之间的序号空洞 | 一般不用改 |

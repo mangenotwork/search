@@ -208,6 +208,7 @@ curl -s -G "http://127.0.0.1:18888/v1/indices/blog/search" \
 | `stored` | true | 只要检索不要原文可设 `false`；**但 `rebuild` 要求 indexed 字段都 stored** |
 | `positions` | true | 不需要高亮/位置时设 `false` 省体积（高亮会自动用到位置） |
 | `multi_value` | **true** | 要**禁止数组**必须显式 `false`（否则业务传数组也会入库） |
+| `html` | false | `true` 时写入前把该字段值当 HTML 清洗成纯文本（见 §3.3） |
 | `weight` | 1.0 | 标题给 2–3，正文 1，标签 1–1.5。**是相对值**，别给 10/100 |
 | `analyzer` | `zh` | 见下表 |
 
@@ -274,15 +275,27 @@ curl -s -G "http://127.0.0.1:18888/v1/indices/blog/search" \
 
 ### 3.3 正文预处理（很重要）
 
-1. **正文里不要直接塞 HTML**：标签会进倒排、占体积、高亮片段会变脏。
-   先转纯文本（`content` 字段），需要保留排版就另存一个 `indexed:false` 的原文字段。
-2. **标签、分类这类枚举值**用 `keyword`，别用 `zh`。`zh` 的语义是"包含相关词"，不是"等于"：
+1. **HTML 可以让服务端自动清洗**：字段声明 `"html": true` 后，写入时自动去标签/脚本/注释、
+   解码实体、折叠空白，再进倒排与 stored。这样 `content` 里可以直接传富文本正文，
+   搜索、`GET doc`、高亮拿到的都是纯文本。
+   也可以在配置里开 `data.strip_html: true`，对所有可检索的非 `keyword` 字段一刀切清洗。
+   ```json
+   "content": {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh","html":true}
+   ```
+   处理范围：删除 `<script>`/`<style>` 及其内容、删除注释、块级标签变空格、内联标签删除、
+   解码 `&amp;`/`&lt;`/`&#x4F60;` 等实体、折叠连续空白。
+   默认关闭（不改变已有数据行为）；字段级 `html` 优先于全局开关。
+   > 提醒：清洗输出是**纯文本**（可能含 `<` `>` 字面量）。前端渲染时请用 `textContent`
+   > 或先转义，不要直接 `innerHTML`（高亮片段则由服务端转义，可安全渲染 `<em>`）。
+2. **需要保留原始 HTML**：另开一个字段（`"indexed": false, "stored": true`，不设 `html`），
+   用于原文展示/审计；检索字段只放清洗后的纯文本。
+3. **标签、分类这类枚举值**用 `keyword`，别用 `zh`。`zh` 的语义是"包含相关词"，不是"等于"：
    词典收录的词保持完整（`技术`、`电力` 都是词条），但**复合值会被拆开**
    （`电力负荷预测` → `电力`/`负荷`/`预测`），**词典未收录的值会退化成单字**
    （`泛型` → `泛`/`型`）。于是 `category:负荷`、`category:型` 会产生假阳性，
    而且切分结果随词典版本变化、不可复现。`keyword` 把整串当一个 token，
    保证"分类值完全等于才命中"。
-3. **`order_int` 归一化**到 0–1（或与 `order_max` 匹配）：置顶 0.9、普通 0.1。跨度太大会压过相关性。
+4. **`order_int` 归一化**到 0–1（或与 `order_max` 匹配）：置顶 0.9、普通 0.1。跨度太大会压过相关性。
 
 ### 3.4 字段改动的代价
 
@@ -475,7 +488,7 @@ GET /v1/indices/{name}/search
 | `hits[].score` | 总分（相关性 + 业务分） |
 | `hits[].rel_score` | 纯相关性 |
 | `hits[].order_int` / `timestamp` | 排序元数据 |
-| `hits[].fields` | stored 原文（`with_fields=true`），**值总是数组** |
+| `hits[].fields` | stored 原文（`with_fields=true`）：**单值是字符串，多值是数组** |
 | `hits[].highlight` | 高亮片段（单值→字符串，多值→数组） |
 | `hits[].matches` | 位置（`positions=true`） |
 

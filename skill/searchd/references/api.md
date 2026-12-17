@@ -82,6 +82,8 @@
   `en`（按非字母数字切分并小写）、`keyword`（整串一个 term，**不折叠大小写、不 trim 空白**）。
   `zh`/`en` 折叠大小写（`Go`/`go` 等价），`keyword` 不折叠（`Tech` ≠ `tech`，`" 技术"` ≠ `"技术"`）。
   枚举/标签字段请用 `keyword`，并在写入前统一 `trim` + 大小写。
+- `fields[].html`：`true` 时写入前把该字段值当 HTML 清洗成纯文本（去标签/脚本/注释、解码实体、折叠空白）。
+  默认 false；全局 `data.strip_html: true` 可对所有可检索的非 keyword 字段生效。
 - `fields[].position_gap`：多值之间的序号空洞，默认 100。
 - 非法 analyzer → **400**（建索引时就校验）。
 - 同名重复创建 → **409**。
@@ -164,7 +166,7 @@
                   "fields":{"title":["Go 泛型实战"],"tags":["Go","泛型"]}}}
 ```
 
-- `fields` 的值**总是数组**（单值也是数组）。
+- `fields` 的值：**单值为字符串，多值为数组**（前端要兼容两种形态）。
 - `?include_fields=title` 只返回指定字段（逗号分隔）。
 - 不存在 → 404。
 

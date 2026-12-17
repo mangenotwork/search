@@ -21,6 +21,7 @@ data:
   merge_factor: 8
   merge_max_docs: 50000        # 单次合并的文档上限（控制合并内存峰值）
   docstore_cache_bytes: 67108864 # 64MB
+  strip_html: false              # true = 写入时自动把可检索的非 keyword 字段的 HTML 清洗成纯文本
 
 search:
   concurrency: 16

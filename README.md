@@ -1,6 +1,6 @@
 ﻿# searchd — 轻量级倒排搜索服务
 
-`v1.0.2` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
+`v1.0.3` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
 
 单机、单二进制、零外部依赖的全文搜索服务。面向 **100 万以内**数据：输入 `key` + 动态字段（title/author/content/tags…），
 返回关键词命中的 `key`、相关性得分、命中位置与服务端高亮，并支持**词项前缀 / 拼音 / 首字母联想**。
@@ -65,8 +65,23 @@ curl -G 'http://127.0.0.1:18888/v1/indices/news/suggest' --data-urlencode 'q=fuc
 | Segment | 不可变索引段；写入先进内存表，按阈值落段，后台合并 |
 | 位置 | 命中偏移，同时记录「值序号 + token 序号 + 起始 rune 偏移」 |
 
-## 3. HTTP API
+## 2.5 HTML 正文自动清洗
 
+正文来自富文本编辑器、爬虫或 CMS 时不必自己转纯文本——把字段标记为 HTML 即可：
+
+```json
+"content": {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh","html":true}
+```
+
+写入时服务端会：删除 `<script>`/`<style>` 及其内容、删除注释、块级标签转空格、内联标签删除、
+解码 `&amp;` / `&lt;` / `&#x4F60;` 等实体、折叠连续空白。**倒排、`GET doc`、高亮全部基于纯文本。**
+
+- 也可全局开启：`data.strip_html: true`（作用于所有可检索的非 `keyword` 字段）。
+- 默认关闭，不改变已有数据行为；字段级 `html` 优先于全局开关。
+- 想保留原始 HTML 用于展示：另开一个字段 `{"indexed":false,"stored":true}`，不要设 `html`。
+
+
+## 3. HTTP API
 > **对接开发**请看 [docs/INTEGRATION-GUIDE.md](docs/INTEGRATION-GUIDE.md)：从建索引到上线运维的完整接入指南，
 > 含 Node/Go/Python 客户端示例、前端接入、错误处理与上线检查清单。下面是速查。
 
@@ -222,6 +237,7 @@ SEARCHD_SERVER_ADDR=0.0.0.0:18000 SEARCHD_DATA_PATH=/var/lib/searchd ./searchd
 | `data.merge_factor` | 8 | 合并 fanout |
 | `data.merge_max_docs` | 50000 | **单次合并文档上限**（控制合并内存） |
 | `data.docstore_cache_bytes` | 64MB | 原文块缓存 |
+| `data.strip_html` | false | **写入时自动清洗可检索字段的 HTML**（去标签/脚本/注释、解码实体、折叠空白）；字段级 `html: true` 可单独开启 |
 | `search.warmup_terms` | 200 | 启动后在后台预热的词数（按 df 取前 N） |
 | `search.postings_cache_blocks` | 4096 | 每段倒排块缓存条数（0 关闭） |
 | `server.token` / `server.tokens` | 空 | 静态 token 鉴权（空=不鉴权） |
