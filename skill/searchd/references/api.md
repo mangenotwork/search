@@ -1,4 +1,4 @@
-# searchd HTTP API 参考
+﻿# searchd HTTP API 参考
 
 所有路径以 `/v1` 开头。除 `/healthz` 外，响应统一为：
 
@@ -207,6 +207,48 @@
 - `term` 必须是**分词后**的 term（中文被切开后是单字/词，如 `泛`）。
 - `positions` 是**值内 rune 起始偏移**；`value_index` 表示多值字段的第几个值。
 - 缺 `terms` → 400；key 不存在 → 404。
+
+### 自动标签（v1.0.4，默认开启）
+
+写入时自动从正文提取标签，写进派生字段 `auto_tags`（配置 `auto_tags.enabled`，默认 true）。
+
+- 算法：TF-IDF 变体（tf 饱和 × idf × 标题加权）；跳过 `keyword` 字段；相邻汉字单字合并成二元词
+ （`泛`+`型`→`泛型`）；本文词频 ≥ `min_tf`（默认 2，标题命中放宽为 1）；纯英文词需 ≥2 篇文档出现过（挡代码标识符）；汉字词不以虚词结尾。已知局限：代码里的标识符可能仍被提为标签，用 `auto_tags.stopwords` 或调高 `min_tf` 应对。
+- **idf 来自当前语料**，所以标签随写作持续变化（这是设计意图，不要当固定值缓存）。
+- `auto_tags.index` 默认 **false**：只存储不检索；设 true 后可用 `+auto_tags:词` 过滤。
+
+#### `GET /v1/indices/{name}/docs/{key}/tags?size=5` 实时标签（不落盘）
+
+```json
+{"code":0,"data":{"key":"post-1","dynamic":true,"tags":[
+  {"term":"倒排","score":2.31,"tf":3,"df":7},
+  {"term":"索引","score":1.98,"tf":3,"df":12}]}}
+```
+
+- 每次都按**当前语料**计算；`score` 是排序依据（不是概率）。
+- `size` 取值 0..32（0 = 用配置默认）；key 不存在 → 404。
+
+#### `POST /v1/indices/{name}/tags/extract` 任意文本抽标签
+
+body: `{"title":"...","content":"...","size":3}` 或 `{"fields":{"title":[".."],"content":[".."]}}`
+
+```json
+{"code":0,"data":{"tags":[{"term":"缓存","score":3.1,"tf":4,"df":9}],"dynamic":true,"size":1}}
+```
+
+- 文档还没入库也能算（适合"发布前预览标签"）。
+- 空 body / 无 title+content+fields → 400；`size>32` → 400。
+
+#### `POST /v1/indices/{name}/tags/recompute` 重算落盘标签
+
+等价于在线重建（读 stored 原文 → 重新分析 → 按最新 df 抽取 → 写新段）。
+
+```json
+{"code":0,"data":{"docs":430,"rebuilt":true,"took_ms":812.4}}
+```
+
+- **不要频繁调用**：与 `rebuild` 同代价，低峰按需。
+- 改 `auto_tags.index` 后必须调用一次（否则旧标签不进倒排）。
 
 ---
 

@@ -40,6 +40,7 @@ type Config struct {
 	Suggest  SuggestConfig  `yaml:"suggest"`
 	Log      LogConfig      `yaml:"log"`
 	Analyzer AnalyzerConfig `yaml:"analyzer"`
+	AutoTags AutoTagsConfig `yaml:"auto_tags"`
 	Runtime  RuntimeConfig  `yaml:"runtime"`
 }
 
@@ -99,6 +100,31 @@ type DataConfig struct {
 	// StripHTML 为 true 时，写入阶段对所有可检索的非 keyword 字段自动做 HTML 清洗。
 	// 字段级 html 属性可单独开启（优先级更高）。
 	StripHTML bool `yaml:"strip_html"`
+}
+
+// AutoTagsConfig 控制"写入时自动提取标签"。默认开启；
+// 标签写入派生字段（默认 auto_tags，仅存储不检索；需要点击筛选时把 index 设为 true）。
+type AutoTagsConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Size 是每篇文档最多保留的标签数。
+	Size int `yaml:"size"`
+	// Field 是写入派生标签的字段名（已存在则复用，要求 keyword + multi_value）。
+	Field string `yaml:"field"`
+	// Index 为 true 时该字段进入倒排，可用于 +auto_tags:Go 过滤。
+	Index bool `yaml:"index"`
+	// MinDF 是候选词的最小"全库文档频率"，默认 0=不过滤（标签恰恰来自本文独有的词）。
+	MinDF uint32 `yaml:"min_df"`
+	// MinTF 是候选词的最小"本文词频"，默认 2；出现在标题的词放宽为 1。
+	MinTF uint32 `yaml:"min_tf"`
+	// TitleFields 视为"标题类"的字段名（命中加权）。
+	TitleFields []string `yaml:"title_fields"`
+	TitleBoost  float64  `yaml:"title_boost"`
+	MinRunes    int      `yaml:"min_runes"`
+	MaxRunes    int      `yaml:"max_runes"`
+	// Stopwords 追加停用词（逗号或空白分隔）。
+	Stopwords string `yaml:"stopwords"`
+	// DFCacheSeconds 是全库词频快照的缓存时间（0 表示每次重新统计）。
+	DFCacheSeconds int `yaml:"df_cache_seconds"`
 }
 
 type SearchConfig struct {
@@ -179,6 +205,19 @@ func Default() *Config {
 			Level:       "info",
 			SlowQueryMS: 50,
 			AccessLog:   true,
+		},
+		AutoTags: AutoTagsConfig{
+			Enabled:        true,
+			Size:           5,
+			Field:          "auto_tags",
+			Index:          false,
+			MinDF:          0,
+			MinTF:          2,
+			TitleFields:    []string{"title"},
+			TitleBoost:     2.0,
+			MinRunes:       2,
+			MaxRunes:       24,
+			DFCacheSeconds: 30,
 		},
 		Runtime: RuntimeConfig{GCPercent: 50, MemoryLimitMB: 0, FreeOSMemorySeconds: 300},
 		Analyzer: AnalyzerConfig{
@@ -352,6 +391,24 @@ func (c *Config) Validate() error {
 	}
 	if c.Log.SlowQueryMS < 0 {
 		return fmt.Errorf("log.slow_query_ms: 不能为负")
+	}
+
+	if c.AutoTags.Enabled {
+		if c.AutoTags.Size < 1 || c.AutoTags.Size > 32 {
+			return fmt.Errorf("auto_tags.size: 取值 1..32，当前 %d", c.AutoTags.Size)
+		}
+		if strings.TrimSpace(c.AutoTags.Field) == "" {
+			return fmt.Errorf("auto_tags.field: 不能为空")
+		}
+		if c.AutoTags.MinRunes < 1 {
+			return fmt.Errorf("auto_tags.min_runes: 至少 1")
+		}
+		if c.AutoTags.MaxRunes < c.AutoTags.MinRunes {
+			return fmt.Errorf("auto_tags.max_runes: 不能小于 min_runes")
+		}
+	}
+	if c.AutoTags.DFCacheSeconds < 0 {
+		return fmt.Errorf("auto_tags.df_cache_seconds: 不能为负")
 	}
 
 	if c.Runtime.GCPercent < 10 || c.Runtime.GCPercent > 1000 {

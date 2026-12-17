@@ -116,6 +116,8 @@ func (ix *Index) rebuildOnce() error {
 			return err
 		}
 		input.Version = items[i].version
+		// 重建时按当前语料重新抽取标签（自动标签依赖全库 df，重建即"重算"）。
+		ix.appendAutoTags(input, fieldByName)
 		inputs = append(inputs, *input)
 	}
 	segID := ix.reserveSegmentID()

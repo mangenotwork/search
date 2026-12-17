@@ -1,4 +1,4 @@
-# searchd 对接开发指南
+﻿# searchd 对接开发指南
 
 > 面向**开发人员**。读完这份文档，你可以独立完成：建索引 → 导入数据 → 实现搜索/高亮/联想 → 上线运维。
 > 文档对应版本：**v1.0.2**。服务地址示例统一用 `http://127.0.0.1:18888`。
@@ -434,6 +434,103 @@ curl -s http://127.0.0.1:18888/v1/indices/blog/stats
 - **写成功即可见**（先进内存表），不需要 sleep 等"刷新"。
 - 服务端按 `data.segment_docs`（默认 25000）或内存阈值自动落段；落段后才进磁盘与联想索引（联想见 §6.4）。
 - 写入是串行的：**不要并发写同一个 key**，否则业务语义取决于服务端版本序（后写覆盖前写）。
+
+### 4.6 自动标签（v1.0.4，默认开启）
+
+写入时自动从正文里提取「最合理的几个标签」，写进派生字段 `auto_tags`。
+**你不需要在业务代码里算标签**——`PUT` 完之后 `GET doc` 就能看到。
+
+```bash
+curl -X PUT .../v1/indices/blog/docs/post-1 -d '{"fields":{
+  "title":"倒排索引原理",
+  "content":"倒排索引把词映射到文档，倒排结构支撑检索，倒排索引是搜索引擎的核心。"
+}}'
+
+curl -s .../v1/indices/blog/docs/post-1
+# fields: {"title":[...], "content":[...], "auto_tags":["倒排","索引","检索"]}
+```
+
+#### 怎么算出来的（决定你怎么用）
+
+| 环节 | 做法 |
+|---|---|
+| 候选 | 正文 token（跳过 `keyword` 字段，分类/状态不参与）+ **相邻汉字单字合并**（`泛`+`型`→`泛型`） |
+| 打分 | TF-IDF 变体：`tf 饱和 × idf × 标题加权(默认 2x)` |
+| 降噪 | 过滤停用词、单字、纯数字/纯符号；要求本文词频 ≥ `min_tf`（默认 2，标题命中的词放宽为 1）；**纯英文词需至少 2 篇文档出现过**（挡掉代码标识符）；汉字词不以虚词结尾（挡掉 `折叠为`） |
+| idf 来源 | **全库 df**（当前语料），按 `df_cache_seconds` 缓存 |
+
+#### 为什么"标签会动态变化"
+
+`idf` 用的是**当前语料统计**。你持续写文章 → 某些词的 df 变高 → idf 下降 → 排序与入选会变。
+这是设计意图（标签跟随语料演化），但也意味着**不要把它当固定值缓存**。
+
+| 你要的 | 用什么 |
+|---|---|
+| 每次实时拿最新标签（跟随语料） | `GET /v1/indices/{name}/docs/{key}/tags?size=5` |
+| 写文章前就想预估标签 | `POST /v1/indices/{name}/tags/extract`（传 `title`/`content`，文档还没入库也能算） |
+| 刷新已落盘的 `auto_tags` 字段 | `POST /v1/indices/{name}/tags/recompute`（等价在线重建） |
+
+```bash
+# 实时标签
+curl -s -G ".../v1/indices/blog/docs/post-1/tags" --data-urlencode "size=5"
+# {"data":{"key":"post-1","tags":[{"term":"倒排","score":2.31,"tf":3,"df":7}, ...],"dynamic":true}}
+
+# 预估标签（发布前预览）
+curl -s -X POST .../v1/indices/blog/tags/extract \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Redis 缓存设计","content":"缓存穿透 缓存雪崩 缓存一致性","size":3}'
+
+# 重算落盘标签
+curl -s -X POST .../v1/indices/blog/tags/recompute
+```
+
+- `score` 是排序依据（不是概率，别当置信度展示）；`tf`/`df` 可用于调试。
+- **已知局限**：技术文章里贴了代码时，代码标识符（如 `myint`、`vkey`）可能被提为标签
+  —— 它们确实是"本文字频高且跨多篇出现过"的词。三条应对：把这类词加进 `auto_tags.stopwords`、
+  提高 `auto_tags.min_tf`、或直接用实时接口按需过滤展示。
+- 返回 `dynamic:true` 是提示：结果随语料变化。
+
+#### 配置
+
+```yaml
+auto_tags:
+  enabled: true            # 默认开启；关掉后写文章不再产生 auto_tags
+  size: 5                  # 每篇最多几个（1..32）
+  field: "auto_tags"       # 派生字段名
+  index: false             # 默认只存储不检索（不占倒排、不影响检索与联想）
+  min_df: 0                # 0=不按文档频率过滤（标签恰恰来自"本文独有的词"）
+  min_tf: 2                # 本文最小词频；标题命中的词放宽为 1
+  title_fields: ["title"]  # 标题类字段
+  title_boost: 2.0
+  min_runes: 2             # 最短标签长度（过滤单字）
+  max_runes: 24
+  stopwords: ""            # 追加停用词（逗号分隔）
+  df_cache_seconds: 30     # 全库词频快照缓存；0=每次重算（写入吞吐会下降）
+```
+
+#### 想「点标签筛选文章」怎么办
+
+默认 `index: false`——标签**不**进倒排，所以不能用 `+auto_tags:倒排` 过滤。
+要这个能力，把它改成 `index: true`：
+
+```yaml
+auto_tags:
+  index: true
+```
+
+- 之后 `?q=+auto_tags:倒排` 能过滤。
+- 代价：标签进倒排，索引体积略增、该字段参与检索范围（若你在 `fields` 里带上它）。
+- **注意**：改这个开关后，已有文档的 `auto_tags` 需要 `tags/recompute`（或重建）才会进入倒排。
+
+> 字段名 `auto_tags` 若已在你 schema 里声明，就以你的声明为准
+> （要求 `keyword` + `multi_value: true`；否则写入会被拒或行为不符）。
+
+#### 接入建议
+
+- **不要**把 `auto_tags` 当成唯一分类：它是"文章关键词"，不是"栏目"。栏目/分类还是你业务自己填的 `category`。
+- 展示时可以直接读 `GET doc` 的 `auto_tags`；想让它随语料更新，定期跑 `tags/recompute`（低峰、按需）。
+- 批量回填历史数据时，标签会在**写入时**就生成（用的是回填当时的语料统计）；
+  全部回填完再跑一次 `tags/recompute` 让标签贴合最终语料。
 
 ---
 
@@ -1105,6 +1202,9 @@ server:
 | DELETE | `/v1/indices/{name}` | 删除索引 | 需要 |
 | GET | `/v1/indices/{name}/stats` | 索引统计 | 需要 |
 | POST | `/v1/indices/{name}/rebuild` | 重建（在线） | 需要 |
+| GET | `/v1/indices/{name}/docs/{key}/tags` | 实时自动标签（当前语料） | 需要 |
+| POST | `/v1/indices/{name}/tags/extract` | 任意文本抽标签 | 需要 |
+| POST | `/v1/indices/{name}/tags/recompute` | 重算落盘标签（=在线重建） | 需要 |
 | PUT | `/v1/indices/{name}/docs/{key}` | 写入/覆盖（key 由客户端编码，支持含 `/`） | 需要 |
 | GET | `/v1/indices/{name}/docs/{key}` | 读 stored 字段（支持含 `/`） | 需要 |
 | DELETE | `/v1/indices/{name}/docs/{key}` | 删除（幂等，支持含 `/`） | 需要 |

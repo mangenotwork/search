@@ -42,6 +42,20 @@ data:
   docstore_cache_bytes: 67108864
   strip_html: false          # true = 写入时自动清洗可检索字段的 HTML
 
+auto_tags:                   # v1.0.4：写入时自动提取标签（默认开启）
+  enabled: true
+  size: 5                    # 每篇最多标签数（1..32）
+  field: "auto_tags"
+  index: false               # true = 标签进倒排，可用 +auto_tags:词 过滤
+  min_df: 0                  # 0=不按 df 过滤（标签来自本文独有词）
+  min_tf: 2                  # 本文词频下限；标题命中的词放宽为 1
+  title_fields: ["title"]
+  title_boost: 2.0
+  min_runes: 2
+  max_runes: 24
+  stopwords: ""
+  df_cache_seconds: 30       # 全库词频快照缓存；0=每次重算（写入变慢）
+
 search:
   warmup_terms: 200          # 启动后预热门词，降低冷启动首查延迟
   postings_cache_blocks: 4096 # 倒排块缓存（0 关闭）

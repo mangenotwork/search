@@ -105,6 +105,10 @@ type Index struct {
 	flushing   *memtable // 正在落段的内存表（可为 nil），对查询保持可见
 	nextMem    uint64
 	rebuilding atomic.Bool // 重建进行中：暂停后台合并，避免源段被换掉
+
+	// 自动标签用的全库词频快照（TTL 缓存）。
+	dfMu   sync.Mutex
+	dfSnap *dfSnapshot
 }
 
 // openIndex 读取 manifest、打开段、重建 keymap 并重放 WAL。

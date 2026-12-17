@@ -15,10 +15,10 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        VERSION: ${SEARCHD_VERSION:-v1.0.3}
+        VERSION: ${SEARCHD_VERSION:-v1.0.4}
         COMMIT: ${SEARCHD_COMMIT:-unknown}
         BUILD_DATE: ${SEARCHD_BUILD_DATE:-unknown}
-    image: searchd:${SEARCHD_VERSION:-v1.0.3}
+    image: searchd:${SEARCHD_VERSION:-v1.0.4}
     container_name: searchd
     restart: unless-stopped
     ports:

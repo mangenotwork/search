@@ -1,4 +1,4 @@
----
+﻿---
 name: searchd
 description: 为已部署的 searchd 轻量级倒排搜索服务开发检索功能：接入全文搜索、高亮、命中位置、词项/拼音联想、分页与排序，或排查 searchd 的接口错误、性能与部署问题。适用于博客、内容站、文档站、后台管理系统把搜索能力接进自己的项目。
 ---
@@ -41,6 +41,7 @@ curl -s http://127.0.0.1:18888/v1/indices/<索引名>
 | 写入即可见 | 写成功就立刻能搜到（先进内存表，不等落盘） | 不需要"等索引刷新"的 sleep |
 | 搜索 | 词项匹配 + BM25 + 业务分，返回 `key` 列表 | 结果只保证 `key` 唯一；正文自己按 key 从数据库取，或用 `with_fields=true` 直接拿 |
 | `positions` | 命中词在文档里的位置 | 用于高亮与"这个词在哪里出现"；默认关闭（省开销） |
+| `auto_tags` | **写入时自动生成的标签**（默认开启） | 直接读 `GET doc` 的 `auto_tags`；不要自己再算标签 |
 | `total` | 匹配总数（精确） | 可以直接做分页总数展示 |
 
 ## 2. 决策树：要做这件事 → 读哪份文档
@@ -51,6 +52,7 @@ curl -s http://127.0.0.1:18888/v1/indices/<索引名>
 | 设计字段、选分词器、调权重、多值字段 | [references/schema-and-analysis.md](references/schema-and-analysis.md) |
 | 写查询、排序、分页、高亮、位置 | [references/query-and-ranking.md](references/query-and-ranking.md) |
 | 做搜索框联想（词项/拼音/首字母） | [references/suggest.md](references/suggest.md) |
+| 用/调自动标签 | [references/api.md](references/api.md) 自动标签章 |
 | 部署、配置、备份、监控、鉴权、限流 | [references/ops-and-config.md](references/ops-and-config.md) |
 | 报错了 | [references/troubleshooting.md](references/troubleshooting.md) |
 | **博客/内容站从零接搜索** | [recipes/blog-search.md](recipes/blog-search.md) ← 首选 |
@@ -80,6 +82,7 @@ curl -s http://127.0.0.1:18888/v1/indices/<索引名>
 8. **`/healthz` 是裸响应**：没有 `code/msg/data` 信封，也不带 `request_id`。别用统一的信封解析器解它。
 9. **不要并发写同一个 key**：版本以服务端单调递增为准，后写覆盖前写；并发覆盖会导致业务语义混乱。
 10. **不要为每条文档单独发一次 PUT**：用 bulk，否则延迟与吞吐都会很难看。
+11. **自动标签是"关键词"不是"分类"**：`auto_tags` 随语料变化（idf 用当前全库 df），别当固定值缓存；栏目/分类仍用你自己的 `category`（`keyword`）。默认 `index:false`，要 `+auto_tags:词` 过滤需改配置并跑一次 `tags/recompute`。
 
 ## 5. 统一响应格式（除 `/healthz` 外）
 

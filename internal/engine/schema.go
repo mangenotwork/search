@@ -148,6 +148,11 @@ func (ix *Index) UpsertDocument(doc Document) (string, error) {
 		ix.mu.Unlock()
 		return "", err
 	}
+	// 自动标签：确保派生字段存在（仅 dynamic 索引可注册；未声明且 dynamic=false 时跳过）。
+	if err := ix.ensureAutoTagFieldLocked(); err != nil {
+		ix.mu.Unlock()
+		return "", err
+	}
 	// 只读快照：字段表与已有分析器，随后在锁外完成分词。
 	fieldByName := make(map[string]segment.FieldSpec, len(ix.fieldByName))
 	for name, spec := range ix.fieldByName {
@@ -159,6 +164,8 @@ func (ix *Index) UpsertDocument(doc Document) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// 抽取标签并作为派生字段写入（默认开启；见 config.AutoTags）。
+	ix.appendAutoTags(input, fieldByName)
 	if err := ix.Upsert(*input); err != nil {
 		return "", err
 	}

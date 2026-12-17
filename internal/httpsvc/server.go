@@ -61,6 +61,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/indices/{name}/suggest", s.handleSuggest)
 	s.mux.HandleFunc("POST /v1/indices/{name}/suggest/reload", s.handleSuggestReload)
 	s.mux.HandleFunc("POST /v1/indices/{name}/rebuild", s.handleRebuild)
+
+	// 自动标签（v1.0.4）：实时抽取 / 任意文本抽取 / 全量重算
+	s.mux.HandleFunc("GET /v1/indices/{name}/docs/{key}/tags", s.handleDocTags)
+	s.mux.HandleFunc("POST /v1/indices/{name}/tags/extract", s.handleTagsExtract)
+	s.mux.HandleFunc("POST /v1/indices/{name}/tags/recompute", s.handleTagsRecompute)
 }
 
 // Handler 返回带中间件的 handler（便于测试）。

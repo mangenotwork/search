@@ -1,6 +1,6 @@
 ﻿# searchd — 轻量级倒排搜索服务
 
-`v1.0.3` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
+`v1.0.4` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
 
 单机、单二进制、零外部依赖的全文搜索服务。面向 **100 万以内**数据：输入 `key` + 动态字段（title/author/content/tags…），
 返回关键词命中的 `key`、相关性得分、命中位置与服务端高亮，并支持**词项前缀 / 拼音 / 首字母联想**。
@@ -79,6 +79,34 @@ curl -G 'http://127.0.0.1:18888/v1/indices/news/suggest' --data-urlencode 'q=fuc
 - 也可全局开启：`data.strip_html: true`（作用于所有可检索的非 `keyword` 字段）。
 - 默认关闭，不改变已有数据行为；字段级 `html` 优先于全局开关。
 - 想保留原始 HTML 用于展示：另开一个字段 `{"indexed":false,"stored":true}`，不要设 `html`。
+
+
+## 2.6 自动标签（v1.0.4）
+
+写入时自动从正文提取「最合理的几个标签」，写到派生字段 `auto_tags`（默认开启）：
+
+```json
+"content": {"indexed":true,"stored":true,"weight":1.0,"analyzer":"zh"}
+// 写入后 GET doc 会多出：
+// "auto_tags": ["倒排", "索引", "检索"]
+```
+
+- **算法**：TF-IDF 变体（tf 饱和 × idf × 标题加权 2x）；过滤单字/纯符号/纯数字/停用词，
+  并要求本文词频 ≥2（标题命中的词放宽为 1）；相邻汉字单字会合并成二元词（"泛"+"型"→"泛型"）。
+- **动态**：idf 来自**当前语料**，所以随着你持续写作，同一篇文章的标签会变化。
+  落盘标签由 `POST /tags/recompute`（等价在线重建）刷新；实时接口每次都按最新语料算。
+- **配置**：`auto_tags.enabled`（默认 true）、`size`（默认 5）、`field`、`index`（是否可检索过滤）。
+- **`index: false`（默认）**：只存储不检索，不增加倒排体积、不影响检索与联想；
+  需要「点标签筛选」时设 `index: true` 后用 `+auto_tags:Go` 过滤。
+- 非 `dynamic` 索引且未声明该字段时**跳过**，不会擅自改 schema。
+
+相关接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/indices/{name}/docs/{key}/tags?size=5` | 实时标签（当前语料，不落盘） |
+| POST | `/v1/indices/{name}/tags/extract` | 对任意文本抽取 `{title,content,size}` 或 `{fields}` |
+| POST | `/v1/indices/{name}/tags/recompute` | 按当前语料重算落盘标签（= 在线重建） |
 
 
 ## 3. HTTP API
@@ -237,6 +265,9 @@ SEARCHD_SERVER_ADDR=0.0.0.0:18000 SEARCHD_DATA_PATH=/var/lib/searchd ./searchd
 | `data.merge_factor` | 8 | 合并 fanout |
 | `data.merge_max_docs` | 50000 | **单次合并文档上限**（控制合并内存） |
 | `data.docstore_cache_bytes` | 64MB | 原文块缓存 |
+| `auto_tags.enabled` | true | **写入时自动提取标签**（写到 `auto_tags` 字段；详见 §2.6） |
+| `auto_tags.size` | 5 | 每篇最多标签数 |
+| `auto_tags.index` | false | 标签字段是否进入倒排（true 时可用 `+auto_tags:词` 过滤） |
 | `data.strip_html` | false | **写入时自动清洗可检索字段的 HTML**（去标签/脚本/注释、解码实体、折叠空白）；字段级 `html: true` 可单独开启 |
 | `search.warmup_terms` | 200 | 启动后在后台预热的词数（按 df 取前 N） |
 | `search.postings_cache_blocks` | 4096 | 每段倒排块缓存条数（0 关闭） |

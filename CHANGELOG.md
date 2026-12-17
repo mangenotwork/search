@@ -1,5 +1,50 @@
 # 变更记录
 
+## v1.0.4 — 2026-12-17
+
+**新增自动提取与归类标签**：写入时自动从正文提取"最合理的几个标签"，写到派生字段。
+可配置开关，**默认开启**。
+
+### 新增
+
+- **写入时自动打标**：`PUT/bulk` 写入后，`GET doc` 的 `fields` 里会多出 `auto_tags`
+  （如 `["倒排","索引","检索"]`）。算法是 TF-IDF 变体：`tf 饱和 × idf × 标题加权(默认2x)`。
+  - 跳过 `keyword` 字段（分类/状态/业务标签不参与），避免枚举值被当关键词。
+  - **相邻汉字单字合并为二元词**（`泛`+`型`→`泛型`）：中文词典未收录时单字会被过滤，合并能把词救回来。
+  - 降噪：停用词、单字、纯数字/符号过滤；要求本文词频 ≥ `min_tf`（默认 2，标题命中的词放宽为 1）。
+  - **idf 用当前全库 df**（TTL 缓存 `df_cache_seconds`），因此标签随语料持续演进而变化。
+- **三个接口**
+  - `GET /v1/indices/{name}/docs/{key}/tags?size=N` 实时标签（每次都按当前语料算，不落盘）
+  - `POST /v1/indices/{name}/tags/extract` 任意文本抽标签（文档未入库也能预估）
+  - `POST /v1/indices/{name}/tags/recompute` 重算落盘标签（等价在线重建）
+- **配置段 `auto_tags:`**：`enabled`（默认 true）、`size`（5）、`field`（auto_tags）、`index`（false）、
+  `min_df`、`min_tf`、`title_fields`、`title_boost`、`min_runes`、`max_runes`、`stopwords`、`df_cache_seconds`。
+- **`auto_tags.index` 默认 false**：只存储不检索，不占倒排、不影响检索与联想；
+  设 true 后可用 `+auto_tags:词` 过滤（改后需 `tags/recompute` 让旧标签进倒排）。
+- 非 `dynamic` 且未声明该字段的索引**跳过**自动打标，不擅自改 schema。
+
+### 兼容
+
+- 配置缺省时 `enabled: true`（按需求默认开启）。`auto_tags.enabled: false` 可完全关闭，
+  行为回到 v1.0.3（不产生派生字段）。
+- 重建（`rebuild`）与 `tags/recompute` 会按当前语料**重新抽取**标签，落盘标签因此可以刷新。
+- 新包 `internal/autotag`（纯函数，可独立测试）；引擎侧 `internal/engine/autotag.go` 负责
+  词频统计、df 快照缓存与派生字段注入。
+
+### 测试
+
+- `internal/autotag`：11 例（排序、过滤、小语料放宽、稳定排序、标题加权、高 df 降权、
+  停用词合并、超长词、混合脚本、空输入、size 上限）。
+- `internal/engine`：5 例（派生字段生成、关闭开关、标签随语料动态变化、`auto_tags.index` 过滤生效、重算后字段仍在且正文不变）。
+- `internal/httpsvc`：4 例（实时标签接口、任意文本抽取、写入后派生字段可见、重算接口）。
+
+### 文档
+
+- README 新增「2.6 自动标签」+ 配置表 + API 表。
+- 对接指南 §4.6「自动标签」：怎么算、为什么动态、三种取用方式、配置、如何开标签筛选、接入建议。
+- skill 的 `api.md`（三个端点）、`ops-and-config.md`（配置段）、`schema-and-analysis.md`（派生字段说明）、
+  `SKILL.md`（心智模型 + 决策树 + 硬约束第 11 条）同步。
+
 ## v1.0.3 — 2026-12-17
 
 **支持自动处理正文里的 HTML**：写入时按字段配置把 HTML 清洗成纯文本，适配富文本/CMS/爬虫正文。

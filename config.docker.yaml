@@ -51,3 +51,21 @@ runtime:
   gc_percent: 50          # 越小堆越紧凑、GC 更频繁
   memory_limit_mb: 1400   # 0 = 不限制；建议设为可用内存 70~80%
   free_os_memory_seconds: 300  # 周期性归还空闲内存，0 = 关闭
+
+# 自动标签（v1.0.4）：写入时从正文提取最合理的几个标签，写到派生字段。
+# 标签基于"当前语料"的 TF-IDF 统计，因此随持续写作动态变化；
+# 实时接口（/docs/{key}/tags、/tags/extract）每次都按最新语料计算，
+# 落盘标签（auto_tags 字段）由 /tags/recompute（= 在线重建）刷新。
+auto_tags:
+  enabled: true            # 默认开启
+  size: 5                  # 每篇最多标签数（1..32）
+  field: "auto_tags"       # 派生字段名；index=true 时可用 +auto_tags:词 过滤
+  index: false             # 是否进入倒排（默认只存储，避免影响检索与体积）
+  min_df: 0                # 0=不按文档频率过滤（标签恰恰来自本文独有词）
+  min_tf: 2                # 本文最小词频；出现在标题的词放宽为 1
+  title_fields: ["title"]  # 标题类字段（命中加权）
+  title_boost: 2.0
+  min_runes: 2             # 标签最短长度（过滤单字与符号）
+  max_runes: 24
+  stopwords: ""            # 追加停用词（逗号分隔）
+  df_cache_seconds: 30    # 全库词频快照缓存时间，0=每次重算
