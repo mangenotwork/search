@@ -1,5 +1,7 @@
 # 配方：后端数据同步（发布/更新/删除/回填/对账）
 
+> 🌐 **中文** | [English](backend-sync.en.md)
+
 目标：业务库（MySQL/Postgres/SQLite/文件）是**唯一真相**，searchd 只是可重建的检索副本。
 所有同步逻辑都要能"重放"。
 

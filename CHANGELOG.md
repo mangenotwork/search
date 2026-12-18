@@ -1,5 +1,7 @@
 ﻿# 变更记录
 
+> 🌐 **中文** | [English](CHANGELOG.en.md)
+
 ## v1.0.5 — 2026-12-17
 
 新增 **AI 对接落地案例文档**：[docs/CASES-ai-integration.md](docs/CASES-ai-integration.md)
@@ -31,6 +33,23 @@ skill 原来只有"部署形态"的零散命令，没有安装/部署能力。�
   `-WithToken` 生成 token 后 `401/200/200`（无 token / Bearer / X-API-Token）、`/admin` 200；
   already-running 检测 exit 0；docker/compose 无 Docker 时给出明确失败与替代方案。
   `install.sh` 通过 bash 语法检查、`--help`、`--mode binary --no-start` 生成配置（本机无 Linux 环境，未做启动实测）。
+
+### 中英双语文档（全部文档）
+
+全部 22 份文档都提供英文版（同目录 `X.en.md`），中文仍是默认语言：
+
+- 每份中文文档首行带切换条 `> 🌐 **中文** | [English](X.en.md)`；每份英文文档带 `> 🌐 [中文](X.md) | **English**`。
+- `README.md` 顶部有英文文档入口（`README.en.md`），并新增 §9「文档（中英对照）」总表；
+  `README.en.md` 同样带 §9 文档表与英文入口。
+- 覆盖：README、REQUIREMENTS、DESIGN、TASKS、TODO_List、CHANGELOG、docs/INTEGRATION-GUIDE、
+  docs/CASES-ai-integration、docs/TESTCASES-it-articles、bench/RESULTS，
+  以及 skill 全部文件（SKILL、README、6 份 references、4 份 recipes）。
+- 英文侧文档内链自动指向对应英文版（同文件不存在时才回落到中文原文件）。
+- 翻译只处理叙述文字；代码块、命令、JSON/YAML、字段名、路径、URL、版本号、数字与截图逐字保留。
+- `SKILL.md` 的 frontmatter `description` 追加英文说明，使英文提示词也能触发技能；SKILL.en.md 不带 frontmatter，
+  避免被识别为第二个技能。
+
+规模：中文 7506 行 / 英文 7530 行（成对 22 组，无缺失）。
 
 ### 版本号统一到 v1.0.5
 

@@ -1,5 +1,7 @@
 # 部署、配置与运维
 
+> 🌐 **中文** | [English](ops-and-config.en.md)
+
 ## 1. 部署形态
 
 单二进制、无外部依赖、无 CGO。支持 Windows / Linux（容器镜像也可用）。

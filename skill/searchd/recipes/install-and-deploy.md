@@ -1,5 +1,7 @@
 # 配方：安装与部署 searchd
 
+> 🌐 **中文** | [English](install-and-deploy.en.md)
+
 目标：把 searchd 装起来并确认可用。**四种模式、自动生成配置、启动后自检**。
 
 > 前置判断：如果调用方说"已经部署好了"，先按 [../SKILL.md](../SKILL.md) 第 0 节探一次 `/healthz`。

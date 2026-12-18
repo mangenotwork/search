@@ -1,4 +1,6 @@
-﻿# searchd Skill（给 AI 用的接入包）
+# searchd Skill（给 AI 用的接入包）
+
+> 🌐 **中文** | [English](README.en.md)
 
 这个目录是**给 AI 编码助手看的**：把它放进你的项目（或装到 AI 工具的 skills 目录），
 AI 就能基于已经部署好的 searchd 开发搜索功能，而不需要你反复解释接口细节。

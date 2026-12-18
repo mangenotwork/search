@@ -1,5 +1,7 @@
 # 配方：前端接入（搜索框、下拉、结果页、高亮渲染）
 
+> 🌐 **中文** | [English](frontend-integration.en.md)
+
 前端**不要**直连 searchd（避免 token 暴露、也避免 CORS 与字段泄漏）。
 正确形态：浏览器 → 你自己的后端 `/api/search`、`/api/suggest` → searchd。
 

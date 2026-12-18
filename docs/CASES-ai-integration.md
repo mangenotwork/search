@@ -1,5 +1,7 @@
 # AI 对接落地案例
 
+> 🌐 **中文** | [English](CASES-ai-integration.en.md)
+
 > 两个真实案例：部署 searchd 后，把 [`skill/searchd/`](../skill/searchd/SKILL.md) 交给 AI 编码助手，
 > 由它完成"建索引 → 后端代理 → 前端搜索页 → 验证"的全流程。
 > 文中截图均来自实际对话与运行结果（当时项目版本 v1.0.1，当前 v1.0.5 接口向后兼容）。

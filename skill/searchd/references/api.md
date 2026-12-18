@@ -1,5 +1,7 @@
 # searchd HTTP API 参考
 
+> 🌐 **中文** | [English](api.en.md)
+
 所有路径以 `/v1` 开头。除 `/healthz` 外，响应统一为：
 
 ```json

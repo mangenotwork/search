@@ -1,5 +1,7 @@
 # 查询语法、排序与高亮
 
+> 🌐 **中文** | [English](query-and-ranking.en.md)
+
 ## 1. 查询语法（`q` 参数）
 
 searchd 只有一种查询语法，全部写在 `q` 里，**没有** ES 的 DSL。

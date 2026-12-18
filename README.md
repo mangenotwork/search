@@ -1,5 +1,7 @@
 ﻿# searchd — 轻量级倒排搜索服务
 
+> 🌐 **中文** | [English](README.en.md) ｜ 英文文档入口：[README.en.md](README.en.md) ｜ 全部文档的中英对照见 [§9 文档](#9-文档中英对照)
+
 `v1.0.5` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
 
 单机、单二进制、零外部依赖的全文搜索服务。面向 **100 万以内**数据：输入 `key` + 动态字段（title/author/content/tags…），
@@ -530,3 +532,33 @@ Skill 结构：`SKILL.md`（入口/硬约束/反模式）+ `references/`（api�
 
 > 若 `git push` 报 `SSL_ERROR_SYSCALL` 或 `Connection was reset`，是 OpenSSL 后端在部分网络环境下握手失败，
 > 执行一次 `git config http.sslBackend schannel`（Windows 原生 TLS）即可。
+
+---
+
+## 9. 文档（中英对照）
+
+中文是默认语言，每份文档都有英文版（`*.en.md`）；英文入口：[README.en.md](README.en.md)。
+
+| 文档 | 中文 | English |
+|---|---|---|
+| 项目总览 | **README.md**（本文件） | [README.en.md](README.en.md) |
+| 需求 | [REQUIREMENTS.md](REQUIREMENTS.md) | [REQUIREMENTS.en.md](REQUIREMENTS.en.md) |
+| 设计 | [DESIGN.md](DESIGN.md) | [DESIGN.en.md](DESIGN.en.md) |
+| 任务与进度 | [TASKS.md](TASKS.md) | [TASKS.en.md](TASKS.en.md) |
+| 变更记录 | [CHANGELOG.md](CHANGELOG.md) | [CHANGELOG.en.md](CHANGELOG.en.md) |
+| 对接开发指南 | [docs/INTEGRATION-GUIDE.md](docs/INTEGRATION-GUIDE.md) | [docs/INTEGRATION-GUIDE.en.md](docs/INTEGRATION-GUIDE.en.md) |
+| AI 对接落地案例 | [docs/CASES-ai-integration.md](docs/CASES-ai-integration.md) | [docs/CASES-ai-integration.en.md](docs/CASES-ai-integration.en.md) |
+| 语料测试用例（90+） | [docs/TESTCASES-it-articles.md](docs/TESTCASES-it-articles.md) | [docs/TESTCASES-it-articles.en.md](docs/TESTCASES-it-articles.en.md) |
+| 压测结果 | [bench/RESULTS.md](bench/RESULTS.md) | [bench/RESULTS.en.md](bench/RESULTS.en.md) |
+| AI Skill 入口 | [skill/searchd/SKILL.md](skill/searchd/SKILL.md) | [skill/searchd/SKILL.en.md](skill/searchd/SKILL.en.md) |
+| AI Skill 说明 | [skill/README.md](skill/README.md) | [skill/README.en.md](skill/README.en.md) |
+
+Skill 的 `references/` 与 `recipes/` 同样有英文版，例如
+[`api.en.md`](skill/searchd/references/api.en.md)、[`blog-search.en.md`](skill/searchd/recipes/blog-search.en.md)。
+
+### 维护约定（双语）
+
+- 中文文档是**唯一事实来源**，英文版是它的翻译；改内容先改中文，再同步英文。
+- 新增文档时**同时**提供同目录的 `X.en.md`，并在本表登记。
+- 英文版首行统一带切换条：`> 🌐 [中文](X.md) | **English**`；中文版首行带 `> 🌐 **中文** | [English](X.en.md)`。
+- 代码块、命令、JSON、字段名、URL、版本号在两种语言里**逐字一致**，不翻译。

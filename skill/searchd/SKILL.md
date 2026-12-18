@@ -1,7 +1,9 @@
 ---
 name: searchd
-description: 为已部署的 searchd 轻量级倒排搜索服务开发检索功能：接入全文搜索、高亮、命中位置、词项/拼音联想、分页与排序，或排查 searchd 的接口错误、性能与部署问题。适用于博客、内容站、文档站、后台管理系统把搜索能力接进自己的项目。
+description: 为已部署的 searchd 轻量级倒排搜索服务开发检索功能：接入全文搜索、高亮、命中位置、词项/拼音联想、分页与排序，或排查 searchd 的接口错误、性能与部署问题。适用于博客、内容站、文档站、后台管理系统把搜索能力接进自己的项目。Build search features on a running searchd service (full-text search, highlighting, hit positions, term/pinyin autocomplete, paging, sorting) or troubleshoot its API, performance and deployment. For blogs, content sites, docs sites and admin backends.
 ---
+
+> 🌐 **中文** | [English](SKILL.en.md)
 
 # searchd 接入与开发
 

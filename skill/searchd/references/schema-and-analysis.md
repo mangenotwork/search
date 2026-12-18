@@ -1,5 +1,7 @@
 # 字段设计、分词与索引 schema
 
+> 🌐 **中文** | [English](schema-and-analysis.en.md)
+
 ## 1. 字段属性一览
 
 | 属性 | 默认 | 作用 | 何时改 |

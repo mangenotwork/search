@@ -1,4 +1,6 @@
-﻿# 倒排搜索服务 — 执行任务清单（TODO）
+# 倒排搜索服务 — 执行任务清单（TODO）
+
+> 🌐 **中文** | [English](TASKS.en.md)
 
 - 版本：v1.0 计划（2026-12-12）
 - 上游：[REQUIREMENTS.md](REQUIREMENTS.md) / [DESIGN.md](DESIGN.md)

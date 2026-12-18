@@ -1,5 +1,7 @@
 # 倒排搜索服务 — 需求文档 v1.0（已冻结）
 
+> 🌐 **中文** | [English](REQUIREMENTS.en.md)
+
 - 冻结日期：2026-12-12
 - 依据：v0.1.8 代码盘点 + 用户 10 项决策（见 §2）
 - 关联文档：[DESIGN.md](DESIGN.md)（设计）、[TASKS.md](TASKS.md)（执行计划）

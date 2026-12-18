@@ -1,4 +1,6 @@
-﻿# 性能基线（bench/RESULTS.md）
+# 性能基线（bench/RESULTS.md）
+
+> 🌐 **中文** | [English](RESULTS.en.md)
 
 - 日期：2026-12-12
 - 机器：Windows / 11th Gen i5-11400F（6C12T）/ 32GB RAM / SSD

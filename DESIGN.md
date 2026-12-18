@@ -1,5 +1,7 @@
 # 倒排搜索服务 — 设计文档 v1.0
 
+> 🌐 **中文** | [English](DESIGN.en.md)
+
 - 日期：2026-12-12
 - 上游需求：[REQUIREMENTS.md](REQUIREMENTS.md)（决策已冻结）
 - 执行计划：[TASKS.md](TASKS.md)
