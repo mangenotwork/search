@@ -1,4 +1,4 @@
-﻿# searchd 配置（v1.0）
+# searchd 配置（v1.0）
 # 环境变量覆盖：SEARCHD_ + 路径，例如 SEARCHD_SERVER_ADDR、SEARCHD_DATA_PATH
 # 所有字段均有默认值，缺省项使用内置默认。
 
@@ -26,6 +26,11 @@ data:
 search:
   concurrency: 16
   candidate_pool: 2000
+
+# 聚合（v1.0.6）：/tags/top、/facets 的结果缓存与扫描上限。
+facets:
+  cache_seconds: 30        # 聚合结果缓存时间；0=不缓存（任何写入/重建都会立即使其失效）
+  max_scan_docs: 0         # >0 时限制单次全库扫描的文档数（截断时响应 partial=true）；0=不限
 
 suggest:
   enabled: true

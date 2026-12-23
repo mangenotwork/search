@@ -1,4 +1,4 @@
-﻿# 容器内使用的配置：数据目录指向挂载卷
+# 容器内使用的配置：数据目录指向挂载卷
 server:
   addr: "0.0.0.0:18888"
   read_timeout: 30s
@@ -23,6 +23,11 @@ data:
 search:
   concurrency: 16
   candidate_pool: 2000
+
+# 聚合（v1.0.6）：/tags/top、/facets 的结果缓存与扫描上限。
+facets:
+  cache_seconds: 30        # 聚合结果缓存时间；0=不缓存（任何写入/重建都会立即使其失效）
+  max_scan_docs: 0         # >0 时限制单次全库扫描的文档数（截断时响应 partial=true）；0=不限
 
 suggest:
   enabled: true

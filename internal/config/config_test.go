@@ -37,6 +37,9 @@ data:
 	if cfg.Search.Concurrency != 16 {
 		t.Fatalf("默认 concurrency 丢失: %d", cfg.Search.Concurrency)
 	}
+	if cfg.Facets.CacheSeconds != 30 {
+		t.Fatalf("默认 facets.cache_seconds 丢失: %d", cfg.Facets.CacheSeconds)
+	}
 }
 
 func TestEnvOverride(t *testing.T) {
@@ -103,6 +106,8 @@ func TestValidateErrors(t *testing.T) {
 		{"level", func(c *Config) { c.Log.Level = "trace" }, "log.level"},
 		{"suggest_size", func(c *Config) { c.Suggest.DefaultSize = 100 }, "suggest.default_size"},
 		{"variants", func(c *Config) { c.Suggest.PinyinMaxVariants = 0 }, "suggest.pinyin_max_variants"},
+		{"facet_cache", func(c *Config) { c.Facets.CacheSeconds = -1 }, "facets.cache_seconds"},
+		{"facet_scan", func(c *Config) { c.Facets.MaxScanDocs = -1 }, "facets.max_scan_docs"},
 		{"dict", func(c *Config) { c.Analyzer.Dict = filepath.Join(t.TempDir(), "nope.txt") }, "analyzer.dict"},
 	}
 	for _, tc := range cases {

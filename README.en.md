@@ -1,6 +1,6 @@
 # searchd — lightweight inverted-index search service
 
-`v1.0.5` ｜ see [CHANGELOG.en.md](CHANGELOG.en.md)
+`v1.0.6` ｜ see [CHANGELOG.en.md](CHANGELOG.en.md)
 
 > 🌐 [中文](README.md) | **English**
 
@@ -37,7 +37,7 @@ without you reading the entire API first.
 # ② Install into the DeepSeek Harness skills directory (other tools work the same way: use their skills dir)
 Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"
 
-# ③ Pre-flight self-check: 16 checks, writes only to a scratch index, cleans up afterwards
+# ③ Pre-flight self-check: 19 checks, writes only to a scratch index, cleans up afterwards
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\skill\searchd\scripts\smoke.ps1 -Base http://127.0.0.1:18888
 ```
 
@@ -66,7 +66,7 @@ The skill is not one long document; it is a **decision tree plus copy-ready reci
 | Skill content | What the AI produces from it |
 |---|---|
 | `SKILL.md` §0 pre-flight check | Verify `/healthz`, the version and the target index first — **no code before that** |
-| `SKILL.md` §4 hard constraints (11 of them) | Deep-paging limit 10000, `size ≤ 100`, `multi_value` defaults to true, Chinese tokenization, phrase queries are AND-approximations, keys must be URL-encoded… pitfall avoidance from the start |
+| `SKILL.md` §4 hard constraints (13 of them) | Deep-paging limit 10000, `size ≤ 100`, `multi_value` defaults to true, Chinese tokenization, phrase queries are AND-approximations, aggregation fields must be `keyword`, cache and scan boundaries, keys must be URL-encoded… pitfall avoidance from the start |
 | `SKILL.md` §7 anti-patterns | No ES DSL, no `rebuild` on every request, no one-request-per-document, don't treat searchd as a database |
 | `recipes/blog-search.md` | Index JSON → search client (6 methods) → lifecycle hooks → `/api/search` → frontend → verification commands |
 | `recipes/frontend-integration.md` | Debounce + `AbortController`, dropdown rendering, **safe highlight rendering (XSS-safe)**, empty state, paging cap |
@@ -75,9 +75,9 @@ The skill is not one long document; it is a **decision tree plus copy-ready reci
 
 ### Why we let the AI modify code directly
 
-- Every **parameter, default, error code and limit** in the skill is written against v1.0.5's **measured behaviour**, not guessed
-  (e.g. deep paging returns 400, `/healthz` is a bare response, `keyword` does not fold case, `fields` values are a string for single values and an array for multi-values).
-- It ships a **smoke-test script**: after the AI changes something, let it run once; the 16 checks cover write → search → highlight → positions → autocomplete → delete → error branches.
+- Every **parameter, default, error code and limit** in the skill is written against v1.0.6's **measured behaviour**, not guessed
+  (e.g. deep paging returns 400, `/healthz` is a bare response, `keyword` does not fold case, `fields` values are a string for single values and an array for multi-values, aggregation `size ≤ 200`).
+- It ships a **smoke-test script**: after the AI changes something, let it run once; the 19 checks cover write → search → highlight → positions → autocomplete → tag aggregation → delete → error branches.
 - Run the smoke test before integration and again afterwards; any difference means the wiring is wrong.
 
 ### What you end up with
@@ -94,6 +94,7 @@ frontend search page  ◄── /api/search (highlight/autocomplete) ──  you
 - Search-box autocomplete (term prefix / full pinyin / initials)
 - Publish/edit/delete automatically sync the index; one-shot backfill for historical data
 - Optional at write time: **automatic HTML stripping**, **automatic tag extraction** (v1.0.4, enabled by default)
+- **Tag aggregation / category pages** (v1.0.6): whole-index Top-N tags, facets and per-category grouped statistics, returned directly by searchd
 
 ### Real-world case studies (recommended first read)
 
@@ -102,7 +103,7 @@ Two shipped case studies with full prompts, deployment shape, verification data 
 | Case | Scale | Result |
 |---|---|---|
 | [Case 1: legal explainer article library](docs/CASES-ai-integration.en.md) | 201 Markdown files | One-sentence request; the AI read the skill and delivered a web reader with autocomplete/highlighting/paging in 39 s; `live_docs=201` reconciled |
-| [Case 2: sports-civilisation blog](docs/CASES-ai-integration.en.md) | 15 long articles | AI built the site from scratch + deployed searchd + imported + frontend; `docs=15`, `q=举国体制` hits 8, smoke test 16/16 |
+| [Case 2: sports-civilisation blog](docs/CASES-ai-integration.en.md) | 15 long articles | AI built the site from scratch + deployed searchd + imported + frontend; `docs=15`, `q=举国体制` hits 8, smoke test 16/16 (the version at the time was v1.0.5) |
 
 Full text: [docs/CASES-ai-integration.en.md](docs/CASES-ai-integration.en.md) (includes common AI mistakes and an integration checklist).
 
@@ -113,7 +114,7 @@ Full text: [docs/CASES-ai-integration.en.md](docs/CASES-ai-integration.en.md) (i
 | Best for | Letting the AI change your project directly | You want to control every step / need team review |
 | Starting point | [§0](#0-let-an-ai-wire-search-into-your-project-recommended) ｜ [skill/searchd/SKILL.en.md](skill/searchd/SKILL.en.md) | [§1 5-minute quickstart](#1-5-minute-quickstart) ｜ [docs/INTEGRATION-GUIDE.en.md](docs/INTEGRATION-GUIDE.en.md) |
 | Output | Index / client / sync hooks / frontend shaped to your project structure | You write it step by step following the guide |
-| Self-check | `scripts/smoke.ps1` (16 checks) | The same script works for both ways |
+| Self-check | `scripts/smoke.ps1` (19 checks) | The same script works for both ways |
 
 > Full developer integration guide: [docs/INTEGRATION-GUIDE.en.md](docs/INTEGRATION-GUIDE.en.md)
 > (Node/Go examples, safe frontend rendering, error handling, go-live checklist).
@@ -225,6 +226,48 @@ Related endpoints:
 | POST | `/v1/indices/{name}/tags/extract` | Extract tags from arbitrary text `{title,content,size}` or `{fields}` |
 | POST | `/v1/indices/{name}/tags/recompute` | Recompute stored tags against the current corpus (= online rebuild) |
 
+## 2.7 Tag aggregation / category pages (v1.0.6)
+
+Category features no longer have to scan the corpus and total things up themselves: searchd returns whole-index
+Top-N tags, facets and grouped statistics directly.
+
+```bash
+# Top 20 tags across the whole index (field defaults to auto_tags; one call gets the result)
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/tags/top?size=20"
+
+# Whole-index facets over business tags + category
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags,category&size=10"
+
+# Grouped statistics: top tags inside each category
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags&group_by=category&group_size=20"
+```
+
+```json
+{"code":0,"data":{
+  "field":"auto_tags","size":20,"order_by":"count",
+  "docs":430,"total_terms":57,
+  "items":[{"term":"go","count":55,"ratio":0.1279}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":8.1
+}}
+```
+
+**Ranking contract (fixed server-side; consume it as-is)**:
+
+- `count` = **number of live documents containing that tag** (document frequency, not term frequency/occurrences);
+  a repeated value inside one document counts once.
+- `count` descending; ties broken by tag value ascending; `ratio = count/docs`.
+- `total_terms` is the post-filter candidate tag total (unaffected by `size` truncation).
+- Fields must be `keyword`. `auto_tags` defaults to `index:false` → `source=scan` (full-index scan, O(N));
+  for a large corpus set `auto_tags.index: true` or declare your own keyword tag field → `source=index` (posting fast path).
+- Results are cached for 30 seconds (`facets.cache_seconds`); any write/rebuild invalidates them immediately.
+- See also the [skill API reference](skill/searchd/references/api.en.md).
+
+Related endpoints:
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/indices/{name}/tags/top` | Whole-index Top-N tags (`field` / `size` / `min_count` / `sort`) |
+| GET | `/v1/indices/{name}/facets` | Facets (`fields`) and grouped statistics (`group_by`) |
 
 ## 3. HTTP API
 
@@ -311,6 +354,13 @@ Response:
 
 `POST /v1/indices/{name}/suggest/reload` rebuilds the autocomplete index immediately.
 
+### Tag aggregation (v1.0.6)
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/indices/{name}/tags/top` | Whole-index Top-N tags; `count` = live documents, `sort=count\|term`, `size ≤ 200` |
+| GET | `/v1/indices/{name}/facets` | Generic facets (`fields`, up to 8) and grouped statistics (`group_by`); fields must be `keyword` |
+
 ### Operations
 
 `GET /healthz` → `{"status":"ok","version":"...","uptime_ms":...,"indices":[...],"disk_writable":true}`
@@ -394,6 +444,8 @@ Key options:
 | `data.strip_html` | false | **Strip HTML from searchable fields at write time** (tags/script/comments, entities, whitespace); a field-level `html: true` enables it per field |
 | `search.warmup_terms` | 200 | Number of top-df terms warmed up in the background after start |
 | `search.postings_cache_blocks` | 4096 | Postings block cache entries per segment (0 disables) |
+| `facets.cache_seconds` | 30 | Tag-aggregation / facet result cache TTL (0 = no cache; invalidated on every write/rebuild) |
+| `facets.max_scan_docs` | 0 | Cap on documents read by a full-index scan (>0 truncates and sets `partial=true`; 0 = unlimited) |
 | `server.token` / `server.tokens` | empty | Static token auth (empty = no auth) |
 | `server.rate_limit_qps` | 0 | Per-client-IP token-bucket QPS cap (0 = unlimited) |
 | `server.rate_burst` | 0 | Token-bucket capacity |
@@ -405,7 +457,7 @@ Key options:
 | `log.slow_query_ms` | 50 | Anything slower is logged as a slow query |
 | `suggest.pinyin` | true | Pinyin / initials autocomplete |
 
-## 5.9 One-shot install script (v1.0.5)
+## 5.9 One-shot install script (since v1.0.5)
 
 If you'd rather not hand-write a config: use the install script that ships with the skill. Four modes, automatic
 `config.yaml` generation, and a `/healthz` self-check after start.
@@ -490,7 +542,9 @@ docker run -d -p 18888:18888 \
 - **Phrase queries** are currently an "AND within the same clause" approximation and do not verify adjacency (P2).
 - **Deep paging** is capped at 10000; `search_after` is not implemented.
 - **Cross-process locking** is not implemented (run only one instance per data directory).
-- Text inverted index only: no vectors, no aggregations, no numeric range queries.
+- Text inverted index only: **tag aggregation / facets / grouped statistics over `keyword` fields are supported** (v1.0.6);
+  no vectors, no numeric range queries, no SQL-style arbitrary aggregation or JOINs. When the tag field is not indexed,
+  aggregation falls back to a full-index scan (O(N)), so index your tag/category fields as `keyword` for a large corpus.
 
 ## 8. Development
 
@@ -532,7 +586,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\skill\searchd\scripts\
 ```
 
 Skill structure: `SKILL.md` (entry / hard constraints / anti-patterns) + `references/` (api, schema, query, autocomplete,
-ops, troubleshooting) + `recipes/` (blog integration, frontend, backend sync) + `scripts/` (install + 16-check smoke test).
+ops, troubleshooting) + `recipes/` (blog integration, frontend, backend sync) + `scripts/` (install + 19-check smoke test).
 
 ### Repository conventions (what is not committed)
 

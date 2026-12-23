@@ -137,3 +137,10 @@ Min time: 1.34796ms
 [Future]
 - Image search
 - Autocomplete search
+
+---
+
+v1.0.6 (2026-12-23, completed)
+1. Tag aggregation endpoints: `GET /tags/top` (site-wide Top-N), `GET /facets` (facet / grouped statistics)
+2. Metric definition fixed: `count` = number of live documents containing that value; ties sorted by value asc
+3. Keyword field constraints, fast posting path + full scan, result cache (invalidated on write)

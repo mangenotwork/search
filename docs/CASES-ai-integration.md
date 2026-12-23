@@ -4,7 +4,7 @@
 
 > 两个真实案例：部署 searchd 后，把 [`skill/searchd/`](../skill/searchd/SKILL.md) 交给 AI 编码助手，
 > 由它完成"建索引 → 后端代理 → 前端搜索页 → 验证"的全流程。
-> 文中截图均来自实际对话与运行结果（当时项目版本 v1.0.1，当前 v1.0.5 接口向后兼容）。
+> 文中截图均来自实际对话与运行结果（当时项目版本 v1.0.1，当前 v1.0.6 接口向后兼容）。
 >
 > 用途：**照着复现**。你可以直接抄案例里的提示词、部署命令、验证口径。
 
@@ -19,6 +19,7 @@
 5. [AI 常犯的偏差与对策](#ai-常犯的偏差与对策)
 6. [运维收尾：管理台看什么](#运维收尾管理台看什么)
 7. [适用与不适用](#适用与不适用)
+8. [附：v1.0.6 之后，"全站标签 Top20"不再需要自己汇总](#附v106-之后全站标签-top20-不再需要自己汇总)
 
 ---
 
@@ -175,7 +176,7 @@ blog/
 
 | 检查项 | 结果 |
 |---|---|
-| skill 自带冒烟 | `通过 16 / 失败 0` |
+| skill 自带冒烟 | `通过 16 / 失败 0`（v1.0.5 当时；v1.0.6 起为 19 项） |
 | 索引统计 | `docs=15`，`live_docs=15` |
 | `q=橄榄` | 命中 1 篇 |
 | `q=举国体制` | 命中 8 篇 |
@@ -216,7 +217,7 @@ blog/
 | ④ 回填数据 | 分批 `docs/bulk`（500–2000/批）或 `ingest.py` | `stats.live_docs` 与源文件数对账 |
 | ⑤ 写后端 | 静态托管 + `/api/search`、`/api/suggest` 代理（持 token、字段裁剪） | 浏览器请求不直连 searchd |
 | ⑥ 写前端 | 防抖、`AbortController`、安全高亮渲染、分页 10000 兜底、空态 | 搜"税"能出联想、点开能读全文 |
-| ⑦ 验证 | 跑 `smoke.ps1`（16 项）+ 抽样搜索 | `通过 16 / 失败 0` + 抽样命中符合预期 |
+| ⑦ 验证 | 跑 `smoke.ps1`（当时 16 项；v1.0.6 起 19 项）+ 抽样搜索 | `通过 16 / 失败 0` + 抽样命中符合预期 |
 
 两个案例都在 ⑦ 之后**额外做了自我修正**：案例一修了高亮转义与 XSS，案例二补了启动脚本。
 这说明 AI 的产出仍需要一次"验收 + 纠正"，而不是交付即完事。
@@ -258,7 +259,7 @@ blog/
 
 **验收**
 
-- [ ] `smoke.ps1` → `通过 16 / 失败 0`
+- [ ] `smoke.ps1` → `通过 19 / 失败 0`（v1.0.6 起；v1.0.5 时为 16 项）
 - [ ] 抽样 3–5 个业务高频词，命中数与人工预期一致
 - [ ] 高亮片段里含 `<em>`，且没有标签/实体乱码
 - [ ] 删除一篇后立刻搜不到
@@ -312,9 +313,43 @@ blog/
 **不适合硬套的场景**：
 
 - 需要多副本、高可用、水平扩展 → 换 Elasticsearch/OpenSearch
-- 需要聚合、报表、向量检索、数值范围过滤 → 不在能力范围
+- 需要 SQL 式聚合报表、向量检索、数值范围过滤 → 不在能力范围；
+  标签/分类的 TopN 与分组统计已由 v1.0.6 的 `/tags/top`、`/facets` 覆盖（见文末附录）
 - 需要翻到第 10 万条结果 → 深分页上限 10000，要换游标方案
 - 多机共用一个数据目录 → 单机单实例，一个数据目录只能起一个进程
+
+---
+
+## 附：v1.0.6 之后，"全站标签 Top20"不再需要自己汇总
+
+这个案例最早暴露的问题：**searchd 没有全站标签汇总接口**，分类页/标签云只能由站点后端
+遍历文章自己统计。当时的结论是：
+
+> searchd v1.0.5 只有单篇标签与抽取接口，没有全库标签聚合 / TopN / facet / 分组统计；
+> `/search` 也只返回命中与高亮，所以"全站前 20 个分类标签"只能由站点自己做汇总。
+
+v1.0.6 补齐了这个缺口，现在一行请求就能拿到，且统计口径由服务端固定：
+
+```bash
+# 全库前 20 个标签（默认 field=auto_tags；业务标签用 &field=tags）
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/tags/top?size=20"
+```
+
+```json
+{"code":0,"data":{
+  "field":"auto_tags","size":20,"order_by":"count","docs":430,"total_terms":57,
+  "items":[{"term":"go","count":55,"ratio":0.1279},
+           {"term":"缓存","count":31,"ratio":0.0721}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":8.1
+}}
+```
+
+- **口径**：`count` = 包含该标签的存活文档数（不是词频），count 降序、相同按标签字典序；
+  `ratio = count/docs`。客户端不再需要自己排序或对账。
+- **分类页**：`/facets?fields=tags,category` 给全库 facet；
+  `/facets?fields=tags&group_by=category` 给「每个分类的文档数 + 组内 Top 标签」。
+- **前提**：标签/分类字段必须是 `keyword`；`auto_tags` 默认 `index:false`，聚合走全库扫描
+  （`source=scan`），大站可设 `auto_tags.index: true` 或自建 keyword 标签字段走倒排快路径。
 
 ---
 
@@ -324,7 +359,7 @@ blog/
 
 1. 部署：`docker compose up -d`（或 `./searchd -config config.yaml`），确认 `/healthz`
 2. 装 skill：`Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"`（或复制进项目 `ai/skills/`）
-3. 跑一次冒烟：`powershell -File .\skill\searchd\scripts\smoke.ps1 -Base http://127.0.0.1:18888` → 16/16
+3. 跑一次冒烟：`powershell -File .\skill\searchd\scripts\smoke.ps1 -Base http://127.0.0.1:18888` → 19/19（v1.0.6 起）
 4. 对 AI 说：把你的文章目录 + 目标效果 + 服务地址说清楚（参考上面两段原话）
 5. 验收：`stats.live_docs` 对账 + 抽样搜索 + 高亮检查 + 删除后不可见
 6. 收尾：看 `/admin`，把启动脚本与导入脚本放进交付物

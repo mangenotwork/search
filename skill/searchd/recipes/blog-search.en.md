@@ -23,7 +23,7 @@ curl -X PUT http://127.0.0.1:18888/v1/indices/blog \
     "title":   {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content": {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
     "summary": {"indexed":true,"stored":true,"positions":true,"weight":1.5,"analyzer":"zh"},
-    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "category":{"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "author":  {"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "slug":    {"indexed":true,"stored":true,"weight":0.5,"analyzer":"keyword"},
@@ -36,7 +36,7 @@ curl -X PUT http://127.0.0.1:18888/v1/indices/blog \
 Key points:
 
 - Put only `title`/`content`/`summary` (body-type fields) in `default_fields`; do **not** include `category`/`author`.
-- `tags` is multi-value; `category`/`author`/`slug` use `keyword` for exact filtering.
+- `tags` is multi-value and uses `keyword` (categories/tags need exact filtering and aggregation); `category`/`author`/`slug` use `keyword` for exact filtering.
 - `cover` is stored but not searched.
 
 ## Step 2: Write a search client (backend)
@@ -120,6 +120,19 @@ exports.suggest = async (prefix, size = 10) => {
   const params = new URLSearchParams({ q: prefix, size: String(size) });
   return call(`/v1/indices/${INDEX}/suggest?${params}`);
 };
+
+// Tag aggregation (v1.0.6): site-wide Top-N → GET /tags/top
+exports.facetTop = async ({ field = "auto_tags", size = 20, sort = "count", minCount = 1 } = {}) => {
+  const params = new URLSearchParams({ field, size: String(size), sort, min_count: String(minCount) });
+  return call(`/v1/indices/${INDEX}/tags/top?${params}`);
+};
+
+// Generic facet / grouped statistics → GET /facets
+exports.facets = async ({ fields, size = 10, groupBy, groupSize = 20, minCount = 1 }) => {
+  const params = new URLSearchParams({ fields, size: String(size), min_count: String(minCount) });
+  if (groupBy) { params.set("group_by", groupBy); params.set("group_size", String(groupSize)); }
+  return call(`/v1/indices/${INDEX}/facets?${params}`);
+};
 ```
 
 ## Step 3: Wire up lifecycle hooks
@@ -180,6 +193,35 @@ function pickHighlight(hit, name) {
 }
 ```
 
+## Step 4.5: Category pages / tag cloud (v1.0.6: don't scan your own database)
+
+Call searchd directly for Top-N tags and category facets; do not walk posts on the business side to aggregate them:
+
+```js
+// GET /api/tags          → tag cloud / sidebar
+app.get("/api/tags", async (req, res) => {
+  const size = Math.min(50, Math.max(1, parseInt(req.query.size) || 20));
+  const data = await searchClient.facetTop({ field: "tags", size }); // /tags/top
+  res.json({ docs: data.docs, tags: data.items });  // items: [{term,count,ratio}]
+});
+
+// GET /api/categories    → category page (doc count per category + top tags inside each group)
+app.get("/api/categories", async (req, res) => {
+  const data = await searchClient.facets({
+    fields: "tags", groupBy: "category", groupSize: 20, size: 10,
+  });
+  // groups: [{value,count,facets:{tags:[{value,count,ratio}]}}]
+  res.json({ groups: data.groups, totalGroups: data.total_groups });
+});
+```
+
+- The metric is fixed server-side: `count` = number of live documents containing that tag, count descending, ties by tag
+  lexicographic order; `ratio = count/docs` (for a group, the denominator is that group's document count).
+- Results are cached for 30 seconds and invalidated automatically on write; no manual refresh is needed.
+- `source` in the response: `index` = fast inverted-index path, `scan` = whole-index scan; for a large site give `tags` a
+  keyword inverted index (`auto_tags` can also be set to `index: true`).
+- Category/tag fields must be `keyword`; otherwise the aggregation endpoints return 400.
+
 ## Step 5: Frontend search page
 
 ```js
@@ -217,7 +259,12 @@ curl -s ".../suggest?q=联调&size=5"
 curl -s -X DELETE .../v1/indices/blog/docs/post-test
 curl -s ".../search?q=联调测试&size=5"      # total should decrease
 
-# 6) one-shot (recommended)
+# 6) tag aggregation (category pages / tag cloud)
+curl -s ".../tags/top?field=tags&size=20"
+curl -s ".../facets?fields=tags,category&size=10"
+curl -s ".../facets?fields=tags&group_by=category&group_size=20"
+
+# 7) one-shot (recommended)
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\smoke.ps1" -Base http://127.0.0.1:18888
 ```
 
@@ -230,6 +277,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\smo
 | Title-only search | `fields=title` |
 | Filter by category | `q=关键词 +category:技术` |
 | Filter by tag | `q=关键词 +tags:Go` |
+| Tag cloud / Top tags | `GET .../tags/top?size=20` (don't scan your own database) |
+| Category page / grouped statistics | `GET .../facets?fields=tags&group_by=category` |
 | Exclude a category | `q=关键词 -category:广告` |
 | Snippet too short | Adjust `hl_size=160`, `hl_fragments=2` |
 | Duplicate results (several versions of one post) | Check that the key is unique; overwrite on the same key |

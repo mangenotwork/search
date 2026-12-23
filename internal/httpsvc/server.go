@@ -66,6 +66,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/indices/{name}/docs/{key}/tags", s.handleDocTags)
 	s.mux.HandleFunc("POST /v1/indices/{name}/tags/extract", s.handleTagsExtract)
 	s.mux.HandleFunc("POST /v1/indices/{name}/tags/recompute", s.handleTagsRecompute)
+
+	// 标签聚合（v1.0.6）：全库 TopN / 通用 facet / 分组统计
+	s.mux.HandleFunc("GET /v1/indices/{name}/tags/top", s.handleTagsTop)
+	s.mux.HandleFunc("GET /v1/indices/{name}/facets", s.handleFacets)
 }
 
 // Handler 返回带中间件的 handler（便于测试）。

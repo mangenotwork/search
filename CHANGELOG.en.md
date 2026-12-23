@@ -2,6 +2,76 @@
 
 > 🌐 [中文](CHANGELOG.md) | **English**
 
+## v1.0.6 — 2026-12-23
+
+Added **whole-index tag aggregation / Top-N tags / facets / grouped statistics** for category pages, tag clouds and the
+sidebar "popular tags" widget: such needs no longer force the site backend to walk documents or scan the index itself —
+searchd returns the statistics directly.
+
+### New endpoints
+
+- `GET /v1/indices/{name}/tags/top`: whole-index Top-N tags.
+  Parameters `field` (default `auto_tags`), `size` (default 20, 1..200), `min_count` (default 1),
+  `sort` (`count` by default / `term`). The response carries `docs`, `total_terms`, `items[].{term,count,ratio}`,
+  `order_by`, `source`, `partial`, `cache_hit`, `took_ms`.
+- `GET /v1/indices/{name}/facets`: generic facets and grouped statistics.
+  Parameters `fields` (required, at most 8), `size` (default 10 per field/group, 1..200), `min_count`,
+  `group_by`, `group_size` (default 20, 1..200). Without `group_by` it returns a `facets` object;
+  with `group_by` it returns `groups[]` (each group holding `value/count/facets`) plus `total_groups`.
+
+**Ranking contract (fixed, so every site counts the same way)**:
+
+- `count` = **number of live documents containing that value** (document frequency), not term frequency/occurrences;
+  a repeated value inside one document counts once, and deleted documents are excluded.
+- `count` descending; equal `count` sorted by value ascending (reproducible); `ratio = count/docs`
+  (for grouped facets the denominator of the group's `ratio` is the group's document count).
+- `total_terms` / `total_groups` are the post-filter candidate totals and are not affected by `size` / `group_size` truncation.
+
+### Engine and configuration
+
+- Added `internal/facet` (pure functions: Top-N / group ordering and truncation, deterministic tie-break) and
+  `internal/engine/facet.go` (the aggregation implementation).
+- Two counting paths: when the field is `indexed:true` and there is no grouping, take the posting fast path
+  (per-term postings + live-bit counting, `source=index`); when the field is not in the postings or `group_by`
+  co-occurrence is required, take a full-index raw-text scan (`source=scan`, O(N)).
+- Aggregation field rules: must be `analyzer:"keyword"`; without grouping it must be `stored:true` or indexed;
+  with grouping all participating fields and the group field must be `stored:true`.
+- Result cache: added `facets.cache_seconds` (default 30) and `facets.max_scan_docs` (default 0 = unlimited).
+  The cache expires on "write generation + TTL": any upsert/delete/rebuild invalidates old results immediately;
+  results truncated by `max_scan_docs` are not cached, and the response is marked `partial=true`.
+
+### Tests and self-check
+
+- Added `internal/facet` unit tests, engine aggregation tests (fast path/scan path agreement, delete exclusion,
+  duplicate-value dedupe, grouping, cache invalidation, truncation, validation) and HTTP API tests
+  (including cache, URL encoding and 400 branches).
+- `cmd/apicheck` adds an **M. Tag aggregation** group (11 cases on an independent scratch index `apicheck-facet`,
+  cleaned up afterwards).
+- `skill/searchd/scripts/smoke.ps1` adds 3 tag-aggregation checks (16 → **19** in total); the scratch index's
+  `tags`/`category` fields are now `keyword`.
+
+### Docs and skill (Chinese and English in sync)
+
+- `skill/searchd`: `SKILL.md` gains the tag-aggregation mental model, hard constraints and verification items;
+  `references/api.md` adds §3.5 aggregation endpoints; `references/schema-and-analysis.md`,
+  `recipes/blog-search.md`, `references/troubleshooting.md`, `references/ops-and-config.md` and
+  `scripts/smoke.ps1` are updated in step.
+- Repository docs: `README.md`, `DESIGN.md`, `REQUIREMENTS.md`, `TASKS.md`, `docs/INTEGRATION-GUIDE.md`,
+  `docs/CASES-ai-integration.md`, `docs/TESTCASES-it-articles.md`, `TODO_List.md`.
+
+### Version
+
+- The code default version, `Dockerfile` and `docker-compose.yml` are unified at `v1.0.6`;
+  `/healthz` and the root path return `v1.0.6`.
+
+### Compatibility
+
+- Purely additive endpoints; existing endpoints/responses are unchanged, and existing data and config need no migration.
+- Tags already indexed with the `zh` analyzer cannot be aggregated (the request returns 400): switch the tag/category
+  fields to `keyword` and rebuild, or add separate keyword fields.
+- `auto_tags.index` is still `false` by default: aggregation defaults to `source=scan`; for the posting fast path set it
+  to `true` and, for existing data, run `tags/recompute` once or rebuild.
+
 ## v1.0.5 — 2026-12-17
 
 Added the **AI integration case-study document**: [docs/CASES-ai-integration.md](docs/CASES-ai-integration.en.md)

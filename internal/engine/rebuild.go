@@ -212,6 +212,8 @@ func (ix *Index) rebuildOnce() error {
 	ungroupedSegments := ix.segments
 	ix.segments = kept
 	ix.segByID[segID] = reader
+	// 重建会按当前语料重新抽取 auto_tags，聚合缓存必须失效。
+	ix.aggGen.Add(1)
 	if err := reader.Persist(); err != nil {
 		ix.log.Warn("持久化重建段 live 位图失败", "err", err)
 	}

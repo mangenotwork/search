@@ -1,6 +1,73 @@
-﻿# 变更记录
+# 变更记录
 
 > 🌐 **中文** | [English](CHANGELOG.en.md)
+
+## v1.0.6 — 2026-12-23
+
+新增 **全库标签聚合 / TopN 标签 / facet / 分组统计**，用于分类页、标签云与侧边栏
+「热门标签」：这类需求不再需要站点后端自己遍历文档或扫库汇总，searchd 直接返回统计结果。
+
+### 新增接口
+
+- `GET /v1/indices/{name}/tags/top`：全库标签 TopN。
+  参数 `field`（默认 `auto_tags`）、`size`（默认 20，1..200）、`min_count`（默认 1）、
+  `sort`（`count` 默认 / `term`）。响应含 `docs`、`total_terms`、`items[].{term,count,ratio}`、
+  `order_by`、`source`、`partial`、`cache_hit`、`took_ms`。
+- `GET /v1/indices/{name}/facets`：通用 facet 与分组统计。
+  参数 `fields`（必填，最多 8 个）、`size`（每字段/每组默认 10，1..200）、`min_count`、
+  `group_by`、`group_size`（默认 20，1..200）。无 `group_by` 返回 `facets` 对象；
+  有 `group_by` 返回 `groups[]`（每组含 `value/count/facets`）与 `total_groups`。
+
+**排序统计口径（写死，避免各站口径不一）**：
+
+- `count` = **包含该值的存活文档数**（文档频率），不是词频/出现次数；同一文档重复值只算 1 次，
+  已删文档不计入。
+- `count` 降序，`count` 相同按值字典序升序（结果可复现）；`ratio = count/docs`
+  （分组时组内 `ratio` 的分母是该组文档数）。
+- `total_terms` / `total_groups` 是过滤后的候选总数，不受 `size` / `group_size` 截断影响。
+
+### 引擎与配置
+
+- 新增 `internal/facet`（纯函数：TopN / 分组排序与截断，确定性 tie-break）与
+  `internal/engine/facet.go`（聚合实现）。
+- 两条统计路径：字段 `indexed:true` 且无分组时走倒排快路径（按 term 的倒排列表 +
+  live 位计数，`source=index`）；字段未进倒排或需要 `group_by` 共现时走全库原文扫描
+  （`source=scan`，O(N)）。
+- 聚合字段约束：必须 `analyzer:"keyword"`；无分组时需 `stored:true` 或已进倒排；
+  分组时所有参与字段与分组字段都必须 `stored:true`。
+- 结果缓存：新增 `facets.cache_seconds`（默认 30）与 `facets.max_scan_docs`（默认 0=不限）。
+  缓存按「写入代数 + TTL」失效：任何 upsert/delete/rebuild 都会立即使旧结果作废；
+  扫描被 `max_scan_docs` 截断时不缓存，并在响应标 `partial=true`。
+
+### 测试与自检
+
+- 新增 `internal/facet` 单测、引擎聚合单测（快路径/扫描路径一致、删除排除、重复值去重、
+  分组、缓存失效、截断、校验）与 HTTP 接口测试（含缓存、URL 编码、400 分支）。
+- `cmd/apicheck` 新增 **M. 标签聚合** 组（11 个用例，独立临时索引 `apicheck-facet`，跑完清理）。
+- `skill/searchd/scripts/smoke.ps1` 增加 3 项标签聚合检查（原 16 项 → 共 **19 项**），
+  临时索引的 `tags`/`category` 改为 `keyword`。
+
+### 文档与 skill（中英双语同步）
+
+- `skill/searchd`：`SKILL.md` 增加标签聚合心智模型、硬约束与验证项；
+  `references/api.md` 新增 §3.5 聚合接口；`references/schema-and-analysis.md`、
+  `recipes/blog-search.md`、`references/troubleshooting.md`、`references/ops-and-config.md`、
+  `scripts/smoke.ps1` 同步更新。
+- 仓库文档：`README.md`、`DESIGN.md`、`REQUIREMENTS.md`、`TASKS.md`、`docs/INTEGRATION-GUIDE.md`、
+  `docs/CASES-ai-integration.md`、`docs/TESTCASES-it-articles.md`、`TODO_List.md`。
+
+### 版本
+
+- 代码默认版本、`Dockerfile`、`docker-compose.yml` 统一到 `v1.0.6`；
+  `/healthz` 与根路径返回 `v1.0.6`。
+
+### 兼容性
+
+- 纯新增接口，不改变既有端点/响应；原有数据与配置无需迁移。
+- 已把 `tags` 建成 `zh` 分析器的索引不能做聚合（会返回 400）：需要把标签/分类字段改为
+  `keyword` 后重建（或另建 keyword 字段）。
+- `auto_tags.index` 默认仍是 `false`：默认走 `source=scan`；需要倒排快路径时设 `true`
+  并（对已有数据）跑一次 `tags/recompute` 或重建。
 
 ## v1.0.5 — 2026-12-17
 

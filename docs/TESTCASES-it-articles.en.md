@@ -12,7 +12,7 @@ Each case gives: purpose, a directly copyable request, the expected result, and 
 - Service address: `http://127.0.0.1:18888`
 
 > One-shot validation (two methods, both verified on this machine):
-> - Go version: `go run ./cmd/apicheck -base http://127.0.0.1:18888 -index it-articles` → **all 88 checks passed**
+> - Go version: `go run ./cmd/apicheck -base http://127.0.0.1:18888 -index it-articles` → **all 99 checks passed**
 > - PowerShell version: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\examples\it-articles-testcases.ps1` → **all 81 checks passed**
 
 ---
@@ -46,8 +46,8 @@ curl.exe -s -G "http://127.0.0.1:18888/v1/indices/it-articles/search" --data-url
 
 | # | Case | Request | Expected | Measured |
 |---|---|---|---|---|
-| 1.1 | Health check | `curl.exe http://127.0.0.1:18888/healthz` | HTTP 200, `status=ok`, includes `version/uptime_ms/indices/disk_writable` | ✅ returns `{"status":"ok","version":"v1.0.5","uptime_ms":...,"indices":["it-articles"],"disk_writable":true}` (**bare response, no code/msg envelope**) |
-| 1.2 | Root path | `curl.exe http://127.0.0.1:18888/` | HTTP 200, service name and version | ✅ `data={"service":"searchd","version":"v1.0.5","docs":"/healthz"}` |
+| 1.1 | Health check | `curl.exe http://127.0.0.1:18888/healthz` | HTTP 200, `status=ok`, includes `version/uptime_ms/indices/disk_writable` | ✅ returns `{"status":"ok","version":"v1.0.6","uptime_ms":...,"indices":["it-articles"],"disk_writable":true}` (**bare response, no code/msg envelope**) |
+| 1.2 | Root path | `curl.exe http://127.0.0.1:18888/` | HTTP 200, service name and version | ✅ `data={"service":"searchd","version":"v1.0.6","docs":"/healthz"}` |
 | 1.3 | Index list | `curl.exe http://127.0.0.1:18888/v1/indices` | `data.indices` contains `it-articles` | ✅ |
 | 1.4 | Index stats | `curl.exe http://127.0.0.1:18888/v1/indices/it-articles/stats` | `stats.docs=430`, `live_docs=430`, `segments=1`; `memory` includes heap metrics | ✅ `{"docs":430,"live_docs":430,"mem_docs":0,"segments":1}` |
 | 1.5 | Index detail | `curl.exe http://127.0.0.1:18888/v1/indices/it-articles` | includes `schema.fields` and `schema.default_fields` | ✅ fields `content,file_type,path,title,topic,version`, default `title,content` |
@@ -381,6 +381,27 @@ curl.exe -s "http://127.0.0.1:18888/v1/indices/it-articles/search"
 
 ---
 
+## 11.9 Tag aggregation (v1.0.6, 3 cases)
+
+| # | Case | Command | Expected |
+|---|---|---|---|
+| 11.9.1 | Top-N tags (topic) | `.../tags/top?field=topic&size=20` | 200; `order_by=count`; `docs=430`, `total_terms=144`, `source=index`; the first 3 topics all have `count=3` (measured on the current corpus) |
+| 11.9.2 | Multi-field facet | `.../facets?fields=topic,file_type&size=10` | 200; `docs=430`; `file_type` is md=287 / txt=143 (measured on the current corpus); the `topic` array is sorted by count desc |
+| 11.9.3 | Grouped statistics | `.../facets?fields=topic&group_by=file_type&group_size=18` | 200; `group_by=file_type`; `total_groups=2`; the md group has `count=287` and the txt group `count=143`; `source=scan` |
+
+```powershell
+B=http://127.0.0.1:18888/v1/indices/it-articles
+curl.exe -s "$B/tags/top?field=topic&size=20"
+curl.exe -s "$B/facets?fields=topic,file_type&size=10"
+curl.exe -s "$B/facets?fields=topic&group_by=file_type&group_size=18"
+```
+
+> This corpus has no `auto_tags` field; calling `/tags/top` with its default `auto_tags` returns 400
+> (`aggregation field does not exist`), so pass `field=topic` explicitly. The scan path
+> (keyword field with `indexed:false`) is covered by the `tags_raw` case in `examples/it-articles-testcases.ps1`.
+
+---
+
 ## 12. Consistency (3 cases)
 
 | # | Case | Request | Expected | Measured |
@@ -464,6 +485,7 @@ Write-Output ""
 | Positions query B endpoint (single word/multiple words/field/errors) | 8.1–8.5 |
 | Autocomplete (term/full pinyin/initials/type/field/limit/empty/no result/refresh) | 9.1–9.12 |
 | Multi-value fields (indexing/highlight array/value_index/single-value validation) | 10.1–10.5 |
+| Tag aggregation (Top-N/facet/grouped) | 11.9.1–11.9.3 |
 | Error codes (400/404/405/401/429) | 11.1–11.8, 13.1–13.6 |
 | Consistency (rebuild/delete) | 12.1–12.3 |
 | Auth and rate limiting | 13.1–13.6 |
@@ -483,3 +505,6 @@ Write-Output ""
    while searching `泛型` still hits.
 8. **Autocomplete refresh**: 2s automatic refresh by default (`suggest.refresh_interval`); `POST /suggest/reload` takes effect immediately.
 9. **In `schema.fields` of `/v1/indices/{name}`, the `path` field is `indexed:false`** (it stores the original text only and takes no part in retrieval).
+10. **Tag aggregation metric (v1.0.6)**: `count` = number of live documents containing that value (not term frequency), ties sorted by value asc;
+    aggregation fields must be `keyword`; `auto_tags` is not in the inverted index by default, hence `source=scan`.
+    This corpus has no `auto_tags` field.

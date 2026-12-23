@@ -109,6 +109,12 @@ type Index struct {
 	// 自动标签用的全库词频快照（TTL 缓存）。
 	dfMu   sync.Mutex
 	dfSnap *dfSnapshot
+
+	// 聚合（facet/标签 TopN）结果缓存：代数在每次写入/重建后递增，旧缓存立即失效。
+	aggGen     atomic.Uint64
+	aggMu      sync.Mutex
+	aggEntries map[string]*aggCacheEntry
+	aggOrder   []string
 }
 
 // openIndex 读取 manifest、打开段、重建 keymap 并重放 WAL。
@@ -135,6 +141,7 @@ func openIndex(cfg *config.Config, log *slog.Logger, dir string) (*Index, error)
 		nextSegID:   m.NextSegmentID,
 		writeCh:     make(chan writeReq, 256),
 		stopCh:      make(chan struct{}),
+		aggEntries:  make(map[string]*aggCacheEntry),
 	}
 	for _, f := range m.Fields {
 		ix.fieldByID[f.ID] = f
@@ -371,6 +378,8 @@ func (ix *Index) applyUpsertLocked(doc *segment.DocInput) error {
 		Ref:     segment.DocRef{SegmentID: ix.mem.id, LocalDocID: local},
 		Version: version,
 	})
+	// 文档内容（含 auto_tags）变化 → 聚合缓存全部失效。
+	ix.aggGen.Add(1)
 	return nil
 }
 
@@ -390,6 +399,7 @@ func (ix *Index) applyDeleteLocked(key string) (bool, error) {
 	}
 	ix.clearLive(old)
 	ix.km.Put(key, keyEntry{Version: version, Deleted: true})
+	ix.aggGen.Add(1)
 	return true, nil
 }
 

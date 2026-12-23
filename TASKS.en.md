@@ -251,6 +251,26 @@ Goal: as the user types a term prefix, full pinyin, or initials into a filter in
 
 ---
 
+## M9 Tag aggregation (v1.0.6 incremental, done)
+
+| ID | Task | Depends on | Estimate | Acceptance | Status |
+|---|---|---|---|---|---|
+| T9.1 | `internal/facet`: Top-N / grouped sorting and truncation (deterministic tie-break) | — | 0.3d | Unit tests for the ranking rules (count desc + value asc, min_count, byTerm) | [x] |
+| T9.2 | Engine aggregation: fast posting path + full scan, snapshot, generation/TTL cache, invalidated on write | T9.1 | 1.0d | Both paths agree; deleted docs excluded; repeated values deduped; cache invalidated | [x] |
+| T9.3 | HTTP: `GET /tags/top`, `GET /facets` (including grouping and parameter validation) | T9.2 | 0.5d | Parameter/error branches and response-shape tests | [x] |
+| T9.4 | Config: `facets.cache_seconds`, `facets.max_scan_docs` | T9.2 | 0.2d | Defaults/validation/env-var override | [x] |
+| T9.5 | Self-check: unit tests + apicheck M group + 19-item smoke | T9.3 | 0.4d | `go test ./...` all green; apicheck M 11/11; smoke 19/19 | [x] |
+| T9.6 | Docs and skill (Chinese and English): README/DESIGN/REQUIREMENTS/TASKS/INTEGRATION-GUIDE/CASES/TESTCASES/TODO + the whole skill tree | T9.3 | 0.8d | Metrics, parameters, limits and troubleshooting consistent across the docs | [x] |
+| T9.7 | Unify the version to v1.0.6 (code defaults / Dockerfile / compose) | — | 0.1d | `/healthz` returns v1.0.6 | [x] |
+
+**M9 DoD**: `/tags/top?size=20` returns the site-wide Top-20 tags in one request; `/facets` supports multiple fields and `group_by`;
+the metric definition (count = live document count) is consistent across code/tests/docs; existing endpoints have no regressions.
+
+> 2026-12-23 completed: 23 new tests (facet package 5, engine 9, HTTP 7, config 2 subtests);
+> apicheck adds an M group of 11 cases; smoke 16→19 items; both language docs fully synced.
+
+---
+
 ## Dependencies (critical path)
 
 ```

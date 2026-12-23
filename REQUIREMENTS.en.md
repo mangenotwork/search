@@ -29,7 +29,7 @@
 | Go library embedding | HTTP only; no importable SDK core |
 | Old on-disk format compatibility | rebuild directly, no migration |
 | Vector/semantic/image search | plain-text inverted index only |
-| Aggregation analytics/SQL | retrieval + ranking + hit positions only |
+| SQL-style aggregation/analytics | retrieval + ranking + hit positions only; v1.0.6 adds tag Top-N/facet/grouped statistics for `keyword` fields (§5.9) |
 | Multi-tenant account system | optional static token auth (P2) |
 | High availability/active-standby | single node; risk reduced via WAL + backup |
 
@@ -259,6 +259,18 @@ Format: `number | requirement | acceptance criteria | priority`. P0 = required f
 | FR-8.3 | Simple rate limiting | per-IP/global QPS caps; over-limit 429 | P2 |
 | FR-8.4 | Read-only mode | write endpoints 403, queries normal | P2 |
 
+### 5.9 FR-9 Tag aggregation (v1.0.6 addition)
+
+| Number | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| FR-9.1 | Site-wide Top-N tags | `GET /tags/top` returns `items[].{term,count,ratio}`; defaults `field=auto_tags`, `size=20`, `sort=count`; `size` 1..200 | P1 |
+| FR-9.2 | Generic facet | `GET /facets?fields=a,b` returns `[{value,count,ratio}]` per field; at most 8 `fields` | P1 |
+| FR-9.3 | Grouped statistics | when `group_by` is present, returns `groups[].{value,count,facets}` and `total_groups`; the in-group ratio denominator is the group's document count | P1 |
+| FR-9.4 | Metric definition | `count` = number of live documents containing that value (document frequency, not term frequency); count desc, ties by value asc; deleted documents not counted; a repeated value inside one document counts once | P0 |
+| FR-9.5 | Field constraints | aggregation fields must be `analyzer:keyword`; without grouping, `stored:true` or already in the inverted index; with grouping, all participating fields and the group field are `stored:true`; violations return 400 | P0 |
+| FR-9.6 | Two paths | already in the inverted index and no grouping → fast posting path (`source=index`); otherwise full scan (`source=scan`); `facets.max_scan_docs` configurable, truncation marked `partial=true` | P1 |
+| FR-9.7 | Cache and invalidation | default TTL 30 seconds (`facets.cache_seconds`); any write/rebuild invalidates immediately; truncated results are not cached | P1 |
+
 ---
 
 ## 6. Non-functional requirements (NFR)
@@ -308,6 +320,8 @@ Unified response:
 | GET | `/v1/indices/{name}/search` | search | P0 |
 | GET | `/v1/indices/{name}/suggest` | autocomplete (term prefix / full pinyin / initials) | P0 |
 | POST | `/v1/indices/{name}/suggest/reload` | rebuild the prefix tree immediately (operations / autocomplete right after a write) | P2 |
+| GET | `/v1/indices/{name}/tags/top` | site-wide Top-N tags (v1.0.6) | P1 |
+| GET | `/v1/indices/{name}/facets` | facet / grouped statistics (v1.0.6) | P1 |
 | GET | `/v1/indices/{name}/stats` | statistics | P0 |
 | POST | `/v1/indices/{name}/rebuild` | rebuild | P1 |
 | GET | `/healthz` | health check | P0 |
@@ -353,6 +367,16 @@ Error codes: `0` success, `400` parameter, `401` unauthorized, `403` read-only, 
 - "Query results after add/delete/update" == "query results after a full rebuild from docstore", compared key by key + score by score (float tolerance 1e-6).
 - Ranking golden snapshot: fixed corpus + fixed parameters, CI compares the top-100 order.
 
+### 8.4 v1.0.6 additional acceptance (tag aggregation)
+
+1. 5-doc corpus (2 docs in the same category + multi-value tags): the counts from `/tags/top?field=tags` match manual counting and are sorted by count desc.
+2. When the same field goes through the inverted index (`indexed:true`) and a scan (an `indexed:false` copy), aggregation results match value by value.
+3. After deleting one document: `docs` drops by 1, and tags that appeared only in that document disappear.
+4. `group_by=category`: group document counts and in-group tag counts match manual counting; the in-group ratio denominator is the group's document count.
+5. A second request after the first aggregation returns `cache_hit=true`; after writing one document, the next request returns `cache_hit=false` and the counts are updated.
+6. Non-keyword field, `stored:false` (and not in the inverted index), `size>200`, `group_size>200`, invalid `sort` → 400.
+7. With `max_scan_docs=2`: `partial=true`, `docs=2`.
+
 ---
 
 ## 9. Version plan
@@ -362,6 +386,7 @@ Error codes: `0` success, `400` parameter, `401` unauthorized, `403` read-only, 
 | v0.2.0 | index management + writing + search + field-weighted ranking + positions + highlight + **prefix autocomplete + pinyin/initials autocomplete** (usable version) | M0–M5 (incl. M3B) |
 | v0.2.1 | merge/delete/rebuild/stats/graceful shutdown (steady-state version) | M6, M8 |
 | v1.0.0 | 1M stress test passed + crash recovery + docs + Docker (release version) | M7–M8 |
+| v1.0.6 | tag aggregation: site-wide Top-N tags / facet / grouped statistics (category pages, tag clouds) | M9 (§5.9) |
 | v1.1+ | prefix query, auth, rate limiting, admin console, distributed reservation | P2 |
 
 ---

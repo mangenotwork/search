@@ -21,14 +21,14 @@
 ### `GET /healthz` （免鉴权，**裸响应**）
 
 ```json
-{"status":"ok","version":"v1.0.5","uptime_ms":12345,"indices":["blog"],"disk_writable":true}
+{"status":"ok","version":"v1.0.6","uptime_ms":12345,"indices":["blog"],"disk_writable":true}
 ```
 
 `status=error` + HTTP 503 表示磁盘不可写等异常，应视为服务不可用。
 
 ### `GET /` （免鉴权）
 
-`{"code":0,"data":{"service":"searchd","version":"v1.0.5","docs":"/healthz"}}`
+`{"code":0,"data":{"service":"searchd","version":"v1.0.6","docs":"/healthz"}}`
 
 ### `GET /admin` （免鉴权，HTML）
 
@@ -38,8 +38,8 @@
 
 ```json
 {"code":0,"data":{
-  "version":"v1.0.5 (commit ..., built ...)",
-  "version_short":"v1.0.5",
+  "version":"v1.0.6 (commit ..., built ...)",
+  "version_short":"v1.0.6",
   "uptime_ms":6873,
   "runtime":{"num_cpu":12,"gomaxprocs":12,"goroutines":7,"go_version":"go1.25.0",
              "num_gc":1,"last_gc_ms_ago":6864.5,"gc_percent":100,"memory_limit_mb":0},
@@ -67,7 +67,7 @@
     "title":    {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content":  {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
     "author":   {"indexed":true,"stored":true,"weight":1.5,"analyzer":"keyword"},
-    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "subtitle": {"indexed":true,"stored":true,"weight":1.0,"analyzer":"zh","multi_value":false},
     "raw_path": {"indexed":false,"stored":true}
   },
@@ -254,6 +254,99 @@ body: `{"title":"...","content":"...","size":3}` 或 `{"fields":{"title":[".."],
 
 ---
 
+## 3.5 标签聚合 / facet / 分组统计（v1.0.6）
+
+> 用途：分类页、标签云、侧边栏「热门标签」、按分类分组统计。
+> **统计由服务端完成**，业务端不要遍历文档或扫自己的库再汇总。
+
+### `GET /v1/indices/{name}/tags/top` 全库标签 TopN
+
+| 参数 | 必填 | 默认 | 说明 |
+|---|---|---|---|
+| `field` | 否 | `auto_tags`（配置 `auto_tags.field`） | 聚合字段，必须是 `keyword` |
+| `size` | 否 | 20 | 返回条数，1..200（越界 400） |
+| `min_count` | 否 | 1 | 只返回文档数 ≥ 该值的标签 |
+| `sort` | 否 | `count` | `count`（文档数降序）/ `term`（标签字典序） |
+
+```bash
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/tags/top?size=20"
+# 想要业务标签而不是自动标签时：&field=tags
+```
+
+```json
+{"code":0,"data":{
+  "field":"auto_tags","size":20,"order_by":"count",
+  "docs":430,"total_terms":57,
+  "items":[{"term":"go","count":55,"ratio":0.1279},
+           {"term":"缓存","count":31,"ratio":0.0721}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":8.1
+}}
+```
+
+**排序与统计口径（固定，客户端不要另算）**：
+
+- `count` = **包含该标签的存活文档数**（文档频率），不是词频/出现次数；同一篇文档重复出现的同一值只算 1 次。
+- 默认 `count` 降序；`count` 相同按 `term` 字典序升序（结果可复现）。
+- `ratio = count / docs`；`docs` = 参与统计的存活文档数。
+- `total_terms` = 通过 `min_count` 过滤后的候选标签总数（**不受 `size` 截断影响**）。
+- `source=index`：走倒排快路径（精确、快）；`source=scan`：全库原文扫描（O(N)）。
+  `auto_tags` 默认 `index:false`，所以默认是 `scan`；大语料建议 `auto_tags.index: true` 或自建 `keyword` 标签字段。
+- `partial=true`：被 `facets.max_scan_docs` 截断，计数不完整。
+- 空索引返回 `docs=0`、`items=[]`，不是错误。
+
+### `GET /v1/indices/{name}/facets` 通用 facet / 分组统计
+
+```bash
+# 全库 facet
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags,category&size=10"
+# 分组统计（每个分类下的 Top 标签）
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags&group_by=category&group_size=20"
+```
+
+| 参数 | 必填 | 默认 | 说明 |
+|---|---|---|---|
+| `fields` | 是 | — | 逗号分隔，最多 8 个；必须是 `keyword` 字段 |
+| `size` | 否 | 10 | 每个字段/每组返回条数，1..200 |
+| `min_count` | 否 | 1 | facet 值的最小文档数 |
+| `group_by` | 否 | — | 分组字段（`keyword` + `stored:true`）；不传=全库 facet |
+| `group_size` | 否 | 20 | 返回分组数上限，1..200 |
+
+全库 facet 响应：
+
+```json
+{"code":0,"data":{
+  "fields":["tags","category"],"docs":430,"size":10,
+  "facets":{
+    "tags":[{"value":"Go","count":55,"ratio":0.1279}],
+    "category":[{"value":"tech","count":210,"ratio":0.4884}]
+  },
+  "source":"index","partial":false,"cache_hit":false,"took_ms":2.2
+}}
+```
+
+分组统计响应（有 `group_by` 时不返回 `facets`，只返回 `groups`）：
+
+```json
+{"code":0,"data":{
+  "fields":["tags"],"docs":430,"size":10,"group_by":"category","group_size":20,
+  "total_groups":6,
+  "groups":[{"value":"tech","count":210,
+             "facets":{"tags":[{"value":"Go","count":42,"ratio":0.2}]}}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":12.4
+}}
+```
+
+- 分组按 `count` 降序、相同按组值升序；`total_groups` 是分组总数（不受 `group_size` 截断影响）。
+- **组内 `ratio` 的分母是该组文档数**（`groups[].count`），不是全库 `docs`。
+- 多值字段：一篇文档按每个不同值各计 1 次；分组字段若多值，文档会进入多个分组。
+- `group_by` 需要读原文算共现，因此**总是走 `source=scan`**；字段必须 `stored:true`。
+- 缓存：`facets.cache_seconds`（默认 30）内重复请求复用结果；任何写入/重建立即失效。
+- 聚合字段规则：必须是 `keyword`；无 `group_by` 时需 `stored:true` 或已进倒排；有 `group_by` 时所有参与字段都必须 `stored:true`。
+
+常见 400：字段不存在、非 `keyword`、`stored=false`、`size`/`group_size` 越界、`sort` 非法、缺少 `fields`。
+
+---
+
 ## 4. 搜索
 
 ### `GET /v1/indices/{name}/search`
@@ -333,7 +426,7 @@ body: `{"title":"...","content":"...","size":3}` 或 `{"fields":{"title":[".."],
 | code | HTTP | 场景 | 客户端应对 |
 |---|---|---|---|
 | 0 | 200 | 成功 | — |
-| 400 | 400 | 参数不合法：空 q、超长 q、未知字段、深分页超限、非法 JSON、非法 analyzer、单值字段传数组 | 修正请求，不要重试 |
+| 400 | 400 | 参数不合法：空 q、超长 q、未知字段、深分页超限、非法 JSON、非法 analyzer、单值字段传数组、聚合字段非 keyword、`size`/`group_size` 越界 | 修正请求，不要重试 |
 | 401 | 401 | token 缺失/错误 | 检查鉴权配置 |
 | 404 | 404 | 索引/文档/路由不存在 | 检查 key 与索引名 |
 | 409 | 409 | 索引已存在 | 改为复用或换名 |

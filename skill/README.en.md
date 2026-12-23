@@ -30,7 +30,7 @@ skill/searchd/
 └── scripts/
     ├── install.ps1                  # one-shot install (Windows): build / fetch binary / start container + generate config + self-check
     ├── install.sh                   # one-shot install (Linux/macOS): same as above
-    └── smoke.ps1                    # smoke verification (16 checks; write operations only touch a temporary index)
+    └── smoke.ps1                    # smoke verification (19 checks; write operations only touch a temporary index)
 ```
 
 Mostly Markdown, plus two install scripts and one smoke script: no binaries, no network dependencies.
@@ -83,7 +83,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\smo
 #   -Token your-token
 ```
 
-Expect `结果: 通过 16 / 失败 0` (16 passed / 0 failed). The script only writes to the temporary index `skill-smoke`
+Expect `结果: 通过 19 / 失败 0` (19 passed / 0 failed). The script only writes to the temporary index `skill-smoke`
 and deletes it automatically when it finishes.
 
 ## Coverage
@@ -94,9 +94,10 @@ and deletes it automatically when it finishes.
 | Query syntax (`+`/`-`/`field:`/`"phrase"`), 5 sort modes, pagination cap, highlight, positions | `references/query-and-ranking.md` |
 | Field attributes, `zh`/`en`/`keyword` choice, multi-value, dynamic fields, the cost of schema changes | `references/schema-and-analysis.md` |
 | Autocomplete (term / full pinyin / initials, field filter, refresh, fallback) | `references/suggest.md` |
+| Tag aggregation (whole-index Top-N, facet, grouped statistics, metric, cache) | `references/api.md` §3.5 |
 | Deployment, config options, capacity, auth and rate limiting, snapshot, monitoring, known limits | `references/ops-and-config.md` |
-| Error mapping and troubleshooting steps | `references/troubleshooting.md` |
-| Full blog integration flow (code and field mapping included) | `recipes/blog-search.md` |
+| Error mapping and troubleshooting steps (including aggregation 400s and slow scans) | `references/troubleshooting.md` |
+| Full blog integration flow (code and field mapping included, plus category pages/tag cloud) | `recipes/blog-search.md` |
 | Frontend search box / dropdown / results page / XSS-safe rendering | `recipes/frontend-integration.md` |
 | Backend sync, bulk backfill, retry, reconciliation, migration | `recipes/backend-sync.md` |
 
@@ -112,3 +113,4 @@ and deletes it automatically when it finishes.
 - It does not generate a business data model: the mapping between `key` and `fields` is up to your table structure.
 - It does not implement styling for your frontend component library: `recipes/frontend-integration.md` gives logic and security points, not ready-made UI.
 - It does not cover multi-machine deployment/sharding: v1 is single-node.
+- It does not do SQL-style arbitrary aggregation: only keyword-field Top-N tags / facets / grouped statistics (v1.0.6).

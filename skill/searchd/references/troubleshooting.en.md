@@ -51,6 +51,9 @@ curl -s ".../search?q=%E6%B3%9B&with_fields=true"          # see which docs matc
 | 400 | `字段 subtitle 不允许多值` | An array was sent for a field with `multi_value:false` | Send a single value, or change the schema |
 | 400 | `analyzer 不可用` | An unsupported analyzer was written at index creation | Use `zh`/`en`/`keyword` |
 | 400 | `字段 xxx 未存储，无法重建（需 stored=true）` | `rebuild` needs the stored original text | Set all indexed fields to stored before rebuilding |
+| 400 | `聚合字段 xxx 必须是 keyword 分析器` | Aggregation only supports keyword fields | Change the tag/category field to `analyzer:"keyword"` and rebuild, or create a separate keyword field |
+| 400 | `字段 xxx 必须 stored=true 才能聚合` | The field is not in the inverted index and its raw text is not stored | Set `stored:true`, or make the field `indexed:true` so it takes the fast inverted-index path |
+| 400 | `size 取值 1..200` / `group_size 取值 1..200` / `sort 仅支持 count / term` | Aggregation parameter out of range or misspelled | Fix it per the API reference; `size` here is not the search cap of 100 |
 | 404 | `索引不存在` | Misspelled index name / never created / deleted | `GET /v1/indices` to confirm |
 | 404 | `文档不存在` | Key does not exist or was deleted | Check the key |
 | 404 | `接口不存在: /v1/xxx` | Misspelled path | Compare against the API reference |
@@ -109,7 +112,19 @@ curl -s ".../search?q=%E6%B3%9B&with_fields=true"          # see which docs matc
 | After many deletes docs is far greater than live_docs | Not merged | Wait for background merging, or `rebuild` |
 | Writing a CJK key returns 404 | The key was not encoded in the URL | Run `encodeURIComponent` / `url.PathEscape` on the key |
 
-## I. Version and deployment mismatch
+## I. Tag aggregation (`/tags/top`, `/facets`)
+
+| Symptom | Cause | Action |
+|---|---|---|
+| `items: []` even though tags definitely exist | The field has no value / `auto_tags` is disabled / the index is empty | Check whether `GET doc` has that field; confirm `docs>0` |
+| `count` is smaller than expected | The metric is **document count**, not term frequency: a repeated value in one document counts once; deleted docs are excluded | Use `tf` if you need term frequency; don't treat `count` as occurrences |
+| `source=scan` and slow | The field is not in the inverted index, so it falls back to a whole-index raw-text scan O(N) | Give the tag/category field a `keyword` inverted index (`auto_tags.index: true` or a dedicated field) |
+| `partial=true` | The `facets.max_scan_docs` truncation was hit | Raise it or set it to 0; or make the field use the inverted index |
+| Aggregated values are split into single characters/words | The field uses `zh` instead of `keyword` | Use a `keyword` field (already-ingested data must be rebuilt/re-ingested) |
+| `cache_hit` stays true but the data looks stale | Normal reuse within the 30-second TTL; a write should invalidate it | Confirm the write really succeeded (`code=0`); multiple cross-process instances do not share a cache |
+| Grouped results are slow/numerous | `group_by` always scans the whole index; the grouping field has high cardinality | Use a low-cardinality field (`category`), not `tags` itself as `group_by` |
+
+## J. Version and deployment mismatch
 
 ```bash
 searchd -version                 # binary version
@@ -118,7 +133,7 @@ curl -s .../healthz              # version of the running process
 
 If the two differ → you deployed an old binary, or you started a different instance (port/container).
 
-## J. Collect information before reporting
+## K. Collect information before reporting
 
 For a 500 or a tricky issue, attaching this information gets it diagnosed quickly:
 

@@ -138,7 +138,7 @@ To change something, edit this file and restart; or override it with environment
 ```bash
 B=http://127.0.0.1:18888
 
-curl -s $B/healthz                      # {"status":"ok","version":"v1.0.5",...}
+curl -s $B/healthz                      # {"status":"ok","version":"v1.0.6",...}
 curl -s $B/admin -o /dev/null -w '%{http_code}\n'   # 200 (the page needs no auth)
 curl -s -H "Authorization: Bearer $TOKEN" $B/v1/indices   # when a token is in use
 ```
@@ -155,11 +155,11 @@ curl -s $B/v1/indices/_boot/docs/boot-1     # fields should include auto_tags
 curl -s -X DELETE $B/v1/indices/_boot       # cleanup
 ```
 
-Finally run the 16-item smoke test (it only writes a temporary index and cleans up afterwards):
+Finally run the 19-item smoke test (it only writes a temporary index and cleans up afterwards):
 
 ```powershell
 powershell -File scripts/smoke.ps1 -Base http://127.0.0.1:18888
-# expected: 结果: 通过 16 / 失败 0
+# expected: 结果: 通过 19 / 失败 0
 ```
 
 ---

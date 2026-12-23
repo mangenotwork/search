@@ -1,7 +1,7 @@
 ﻿<#
 searchd 冒烟验证脚本（Windows PowerShell 5.1+）
 
-用途：在接入前验证 searchd 可用，以及"写入→搜索→高亮→位置→联想→删除"整条链路正常。
+用途：在接入前验证 searchd 可用，以及"写入→搜索→高亮→位置→联想→标签聚合→删除"整条链路正常。
 特点：所有写操作都落在临时索引上，跑完自动删除，不会碰你的业务索引。
 
 用法：
@@ -91,15 +91,16 @@ $schema = @'
   "fields": {
     "title":   {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content": {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
-    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true}
+    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
+    "category":{"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"}
   }
 }
 '@
 Ok "创建索引" '"created":true' (Raw "PUT" "/v1/indices/$Index" $schema)
 
 # ---- 2. 写入两篇（含多值 tags）----
-$d1 = '{"url":"https://example.com/a","order_int":0.9,"timestamp":1765400000,"fields":{"title":"Go 泛型编程实战","content":"泛型的类型参数与约束是核心能力","tags":["Go","泛型"]}}'
-$d2 = '{"url":"https://example.com/b","order_int":0.1,"timestamp":1765500000,"fields":{"title":"Redis 客户端封装","content":"连接池与命令封装实践","tags":["Redis"]}}'
+$d1 = '{"url":"https://example.com/a","order_int":0.9,"timestamp":1765400000,"fields":{"title":"Go 泛型编程实战","content":"泛型的类型参数与约束是核心能力","tags":["Go","泛型"],"category":"tech"}}'
+$d2 = '{"url":"https://example.com/b","order_int":0.1,"timestamp":1765500000,"fields":{"title":"Redis 客户端封装","content":"连接池与命令封装实践","tags":["Redis"],"category":"ops"}}'
 Ok "写入文档1" '"code":0' (Raw "PUT" "/v1/indices/$Index/docs/smoke-1" $d1)
 Ok "写入文档2" '"code":0' (Raw "PUT" "/v1/indices/$Index/docs/smoke-2" $d2)
 
@@ -128,7 +129,15 @@ Raw "POST" "/v1/indices/$Index/suggest/reload" '' | Out-Null
 $r = Raw "GET" "/v1/indices/$Index/suggest?q=$(Enc '泛')&size=5"
 Ok "联想词项前缀" '"items"' $r
 
-# ---- 9. 错误分支 ----
+# ---- 9. 标签聚合（v1.0.6）----
+$r = Raw "GET" "/v1/indices/$Index/tags/top?field=tags&size=20"
+Ok "标签 TopN（count 降序）" '"order_by":"count"' $r
+$r = Raw "GET" "/v1/indices/$Index/facets?fields=tags,category&size=10"
+Ok "多字段 facet" '"source":"index"' $r
+$r = Raw "GET" "/v1/indices/$Index/facets?fields=tags&group_by=category&group_size=20"
+Ok "分组统计" '"group_by":"category"' $r
+
+# ---- 10. 错误分支 ----
 $r = Raw "GET" "/v1/indices/$Index/search"
 Ok "空 q → 400" '"code":400' $r
 $r = Raw "GET" "/v1/indices/$Index/search?q=Go&page=2000&size=100"
@@ -136,12 +145,12 @@ Ok "深分页 → 400" '深分页' $r
 $r = Raw "GET" "/v1/indices/no-such-index/stats"
 Ok "索引不存在 → 404" '"code":404' $r
 
-# ---- 10. 删除后不可见 ----
+# ---- 11. 删除后不可见 ----
 Ok "删除文档" '"code":0' (Raw "DELETE" "/v1/indices/$Index/docs/smoke-1")
 $r = Raw "GET" "/v1/indices/$Index/search?q=$(Enc '泛型')&size=5"
 Ok "删除后 total 变化" '"total":0' $r
 
-# ---- 11. 清理 ----
+# ---- 12. 清理 ----
 if (-not $Keep) {
     Raw "DELETE" "/v1/indices/$Index" | Out-Null
     Ok "清理临时索引" '"code":404' (Raw "GET" "/v1/indices/$Index")

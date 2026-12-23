@@ -28,7 +28,7 @@ skill/searchd/
 └── scripts/
     ├── install.ps1                 # 一键安装（Windows）：编译/取二进制/起容器 + 生成配置 + 自检
     ├── install.sh                  # 一键安装（Linux/macOS）：同上
-    └── smoke.ps1                   # 冒烟验证（16 项，写操作只碰临时索引）
+    └── smoke.ps1                   # 冒烟验证（19 项，写操作只碰临时索引）
 ```
 
 Markdown 为主 + 两个安装脚本 + 一个冒烟脚本，无二进制、无网络依赖。
@@ -78,7 +78,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\smo
 #   -Token your-token
 ```
 
-期望 `结果: 通过 16 / 失败 0`。脚本只在临时索引 `skill-smoke` 上写入，跑完自动删除。
+期望 `结果: 通过 19 / 失败 0`。脚本只在临时索引 `skill-smoke` 上写入，跑完自动删除。
 
 ## 覆盖内容
 
@@ -88,9 +88,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\smo
 | 查询语法（`+`/`-`/`field:`/`"短语"`）、5 种排序、分页上限、高亮、位置 | `references/query-and-ranking.md` |
 | 字段属性、`zh`/`en`/`keyword` 选择、多值、动态字段、schema 变更代价 | `references/schema-and-analysis.md` |
 | 联想（词项/全拼/首字母、字段过滤、刷新、降级） | `references/suggest.md` |
+| 标签聚合（全库 TopN、facet、分组统计、统计口径、缓存） | `references/api.md` §3.5 |
 | 部署、配置项、容量、鉴权限流、快照、监控、已知限制 | `references/ops-and-config.md` |
-| 报错对照与排查步骤 | `references/troubleshooting.md` |
-| 博客接入全流程（含代码与字段映射） | `recipes/blog-search.md` |
+| 报错对照与排查步骤（含聚合 400 与扫描慢） | `references/troubleshooting.md` |
+| 博客接入全流程（含代码与字段映射、分类页/标签云） | `recipes/blog-search.md` |
 | 前端搜索框/下拉/结果页/XSS 安全渲染 | `recipes/frontend-integration.md` |
 | 后端同步、批量回填、重试、对账、迁移 | `recipes/backend-sync.md` |
 
@@ -106,3 +107,4 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\smo
 - 不生成业务数据模型：`key` 与 `fields` 的映射要按你的表结构定。
 - 不实现前端组件库样式：`recipes/frontend-integration.md` 给的是逻辑与安全要点，不是现成 UI。
 - 不覆盖多机部署/分片：v1 是单机。
+- 不做 SQL 式任意聚合：只支持 keyword 字段的标签 TopN/facet/分组统计（v1.0.6）。

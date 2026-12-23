@@ -23,7 +23,7 @@ curl -X PUT http://127.0.0.1:18888/v1/indices/blog \
     "title":   {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content": {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
     "summary": {"indexed":true,"stored":true,"positions":true,"weight":1.5,"analyzer":"zh"},
-    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "category":{"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "author":  {"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "slug":    {"indexed":true,"stored":true,"weight":0.5,"analyzer":"keyword"},
@@ -36,7 +36,7 @@ curl -X PUT http://127.0.0.1:18888/v1/indices/blog \
 要点：
 
 - `default_fields` 只放 `title`/`content`/`summary`（正文类），**不要**把 `category`/`author` 放进去。
-- `tags` 多值；`category`/`author`/`slug` 用 `keyword` 做精确过滤。
+- `tags` 多值且用 `keyword`（分类/标签要精确筛选与聚合）；`category`/`author`/`slug` 用 `keyword` 做精确过滤。
 - `cover` 只存储不检索。
 
 ## 步骤 2：写一个 search client（后端）
@@ -120,6 +120,19 @@ exports.suggest = async (prefix, size = 10) => {
   const params = new URLSearchParams({ q: prefix, size: String(size) });
   return call(`/v1/indices/${INDEX}/suggest?${params}`);
 };
+
+// 标签聚合（v1.0.6）：全库 TopN → GET /tags/top
+exports.facetTop = async ({ field = "auto_tags", size = 20, sort = "count", minCount = 1 } = {}) => {
+  const params = new URLSearchParams({ field, size: String(size), sort, min_count: String(minCount) });
+  return call(`/v1/indices/${INDEX}/tags/top?${params}`);
+};
+
+// 通用 facet / 分组统计 → GET /facets
+exports.facets = async ({ fields, size = 10, groupBy, groupSize = 20, minCount = 1 }) => {
+  const params = new URLSearchParams({ fields, size: String(size), min_count: String(minCount) });
+  if (groupBy) { params.set("group_by", groupBy); params.set("group_size", String(groupSize)); }
+  return call(`/v1/indices/${INDEX}/facets?${params}`);
+};
 ```
 
 ## 步骤 3：接入生命周期钩子
@@ -180,6 +193,35 @@ function pickHighlight(hit, name) {
 }
 ```
 
+## 步骤 4.5：分类页 / 标签云（v1.0.6，不要再自己扫库）
+
+标签 TopN 与分类 facet 直接调 searchd，业务端不要遍历文章自己汇总：
+
+```js
+// GET /api/tags          → 标签云/侧边栏
+app.get("/api/tags", async (req, res) => {
+  const size = Math.min(50, Math.max(1, parseInt(req.query.size) || 20));
+  const data = await searchClient.facetTop({ field: "tags", size }); // /tags/top
+  res.json({ docs: data.docs, tags: data.items });  // items: [{term,count,ratio}]
+});
+
+// GET /api/categories    → 分类页（每个分类的文档数 + 组内 Top 标签）
+app.get("/api/categories", async (req, res) => {
+  const data = await searchClient.facets({
+    fields: "tags", groupBy: "category", groupSize: 20, size: 10,
+  });
+  // groups: [{value,count,facets:{tags:[{value,count,ratio}]}}]
+  res.json({ groups: data.groups, totalGroups: data.total_groups });
+});
+```
+
+- 统计口径由服务端固定：`count` = 包含该标签的存活文档数，count 降序、同 count 按标签字典序；
+  `ratio = count/docs`（组内 `ratio` 的分母是该组文档数）。
+- 结果有 30 秒缓存，写入后自动失效，不需要手动刷新。
+- 响应里的 `source`：`index`=倒排快路径，`scan`=全库扫描；大站建议给 `tags` 建 keyword 倒排
+  （`auto_tags` 也可设 `index: true`）。
+- 分类/标签字段必须是 `keyword`，否则聚合接口会 400。
+
 ## 步骤 5：前端搜索页
 
 ```js
@@ -217,7 +259,12 @@ curl -s ".../suggest?q=联调&size=5"
 curl -s -X DELETE .../v1/indices/blog/docs/post-test
 curl -s ".../search?q=联调测试&size=5"      # total 应减少
 
-# 6) 一键（推荐）
+# 6) 标签聚合（分类页/标签云）
+curl -s ".../tags/top?field=tags&size=20"
+curl -s ".../facets?fields=tags,category&size=10"
+curl -s ".../facets?fields=tags&group_by=category&group_size=20"
+
+# 7) 一键（推荐）
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\smoke.ps1" -Base http://127.0.0.1:18888
 ```
 
@@ -230,6 +277,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\smo
 | 只搜标题 | `fields=title` |
 | 按分类筛 | `q=关键词 +category:技术` |
 | 按标签筛 | `q=关键词 +tags:Go` |
+| 标签云 / Top 标签 | `GET .../tags/top?size=20`（不要自己扫库） |
+| 分类页 / 分组统计 | `GET .../facets?fields=tags&group_by=category` |
 | 排除某类 | `q=关键词 -category:广告` |
 | 摘要太短 | 调 `hl_size=160`、`hl_fragments=2` |
 | 结果重复（同一文章多版本） | 检查 key 是否唯一；同 key 覆盖写 |

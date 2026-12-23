@@ -17,7 +17,7 @@ searchd 是一个**单机 HTTP 倒排搜索服务**（不是库，没有 SDK）�
 ```bash
 # 1) 服务是否活着（/healthz 是裸响应，没有 code/msg 信封）
 curl -s http://127.0.0.1:18888/healthz
-# 期望：{"status":"ok","version":"v1.0.5","uptime_ms":...,"indices":[...],"disk_writable":true}
+# 期望：{"status":"ok","version":"v1.0.6","uptime_ms":...,"indices":[...],"disk_writable":true}
 
 # 2) 有哪些索引
 curl -s http://127.0.0.1:18888/v1/indices
@@ -64,6 +64,17 @@ powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Port 18888
 | `auto_tags` | **写入时自动生成的标签**（默认开启） | 直接读 `GET doc` 的 `auto_tags`；不要自己再算标签 |
 | `total` | 匹配总数（精确） | 可以直接做分页总数展示 |
 
+### 1.1 标签聚合（v1.0.6）：分类页/标签云直接取 searchd
+
+- `GET /v1/indices/{name}/tags/top?size=20` 返回**全库前 20 个标签**，默认 `field=auto_tags`。
+  **排序口径固定**：`count` = **包含该标签的存活文档数**（文档频率，不是词频/出现次数），
+  count 降序、相同按标签字典序；`total_terms` 是候选标签总数；`ratio = count/docs`。
+  业务端**不需要**再自己遍历文档或扫 DB 汇总标签。
+- `GET /v1/indices/{name}/facets?fields=tags,category` 做通用 facet；
+  加 `group_by=category` 做分组统计（例如"每个分类下的 Top 标签"）。
+- 聚合字段必须是 `keyword`。`auto_tags` 默认 `index:false`，此时走全库扫描（`source=scan`）；
+  大语料建议 `auto_tags.index: true` 或自建 keyword 标签字段，走倒排（`source=index`）。
+
 ## 2. 决策树：要做这件事 → 读哪份文档
 
 | 你要做 | 读 |
@@ -73,6 +84,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Port 18888
 | 写查询、排序、分页、高亮、位置 | [references/query-and-ranking.md](references/query-and-ranking.md) |
 | 做搜索框联想（词项/拼音/首字母） | [references/suggest.md](references/suggest.md) |
 | 用/调自动标签 | [references/api.md](references/api.md) 自动标签章 |
+| **标签云/分类页（全库 TopN、facet、分组统计）** | [references/api.md](references/api.md) §3.5 聚合 |
 | 部署、配置、备份、监控、鉴权、限流 | [references/ops-and-config.md](references/ops-and-config.md) |
 | **还没部署 / 要装到新机器** | [recipes/install-and-deploy.md](recipes/install-and-deploy.md)（含 `scripts/install.ps1` / `install.sh`） |
 | 报错了 | [references/troubleshooting.md](references/troubleshooting.md) |
@@ -84,11 +96,14 @@ powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Port 18888
 
 1. **建索引**：一次性，`PUT /v1/indices/<name>` 带 schema。字段至少要有 `title` 和 `content`，
    两者都用 `analyzer: "zh"`（中文）或 `"en"`（英文），`title` 权重给高（如 3.0）。
+   分类/标签字段（`category`/`tags`）用 `analyzer: "keyword"`。
 2. **回填历史数据**：用 `POST /v1/indices/<name>/docs/bulk` 批量 NDJSON（每批 500–2000 条）。
 3. **接入增量**：发布/更新走 `PUT /v1/indices/<name>/docs/<key>`，删除走 `DELETE .../docs/<key>`。
 4. **实现搜索**：`GET /v1/indices/<name>/search?q=...`，按需加 `highlight=true` / `with_fields=true`。
 5. **实现联想**：`GET /v1/indices/<name>/suggest?q=<前缀>`，接搜索框下拉。
-6. **验证**：跑 `<SKILL_DIR>/scripts/smoke.ps1`（或按 [references/api.md](references/api.md) 手工跑一遍）。
+6. **实现分类/标签页**：`GET .../tags/top?size=20`（标签云）与 `GET .../facets?fields=tags,category`（分类页），
+   不要再自己扫全库汇总。
+7. **验证**：跑 `<SKILL_DIR>/scripts/smoke.ps1`（或按 [references/api.md](references/api.md) 手工跑一遍）。
 
 ## 4. 硬约束（写代码前必须知道，违反会直接出 bug）
 
@@ -104,6 +119,8 @@ powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Port 18888
 9. **不要并发写同一个 key**：版本以服务端单调递增为准，后写覆盖前写；并发覆盖会导致业务语义混乱。
 10. **不要为每条文档单独发一次 PUT**：用 bulk，否则延迟与吞吐都会很难看。
 11. **自动标签是"关键词"不是"分类"**：`auto_tags` 随语料变化（idf 用当前全库 df），别当固定值缓存；栏目/分类仍用你自己的 `category`（`keyword`）。默认 `index:false`，要 `+auto_tags:词` 过滤需改配置并跑一次 `tags/recompute`。
+12. **聚合字段必须是 `keyword`**：`tags/top`、`facets` 只接受 keyword 字段（否则 400）。无 `group_by` 时字段需 `stored:true` 或已进倒排；有 `group_by` 时参与字段与分组字段都必须 `stored:true`（分组要读原文算共现）。`field` 默认是 `auto_tags`；`size` 默认 20（`tags/top`）/ 10（`facets`），上限均为 200，越界 400；`group_size` 上限 200。
+13. **聚合结果带缓存**：`facets.cache_seconds` 默认 30 秒；任何写入/重建都会立即使缓存失效（响应 `cache_hit` 可观测）。`source=index` 表示走倒排快路径（快、精确），`source=scan` 表示全库扫描（O(N)，大语料请给标签字段建 keyword 倒排）。`partial=true` 表示被 `facets.max_scan_docs` 截断，计数不完整，不要当精确值展示。
 
 ## 5. 统一响应格式（除 `/healthz` 外）
 
@@ -124,6 +141,9 @@ powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Port 18888
 - [ ] 开 `highlight=true` 时 `highlight` 里含 `<em>`
 - [ ] 开 `positions=true` 时 `matches[].positions` 非空
 - [ ] 联想前缀（用户输入的第一个字）能出候选
+- [ ] `GET .../tags/top?size=20` 能返回 `items`，`count` 降序且 `docs > 0`
+- [ ] `GET .../facets?fields=tags,category` 能返回各字段 facet；`group_by=category` 能返回 `groups`
+- [ ] 聚合响应 `source` 符合预期（大语料应为 `index`；`scan` 时评估是否需要给标签字段建倒排）
 - [ ] 删除后立刻搜不到
 - [ ] 深分页超过 10000 时得到 **400**（确认客户端有兜底而不是白屏）
 
@@ -143,12 +163,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\smo
 | 把 searchd 当数据库 | 它只返回 `key` 与 stored 字段 | 业务数据以你的 DB 为准，searchd 只做检索 |
 | 依赖 `total` 做深翻页 | 10000 上限 | 首屏用 `total`，深翻页换游标 |
 | 自己拼中文分词/拼音 | 服务已内置 | 用 `analyzer: zh` 与 `suggest` 的 `type=auto` |
+| 自己扫全库/逐篇 `GET doc` 汇总标签 | O(N) 次 HTTP，慢且易错 | 用 `GET .../tags/top` 或 `GET .../facets`（v1.0.6） |
+| 用 `zh` 字段做标签/分类聚合 | 复合值被切分，聚合出来的不是业务标签 | 标签/分类字段用 `analyzer: "keyword"` |
+| 把 `auto_tags` 当固定分类 | 它随语料动态变化 | 分类用自有 `category`（keyword）；标签云用 `/tags/top` 实时聚合 |
 | 在客户端存 token 明文到公开仓库 | 泄露 | 走后端代理搜索接口，token 留在服务端 |
 
 ## 8. 与各个项目的集成形态
 
-- **推荐**：项目后端封装一个 search client（建索引、写入、搜索、联想），前端只调你自己的 `/api/search`，
-  由后端加 token 并做字段裁剪（不把内部字段泄给浏览器）。
+- **推荐**：项目后端封装一个 search client（建索引、写入、搜索、联想、标签聚合），前端只调你自己的 `/api/search`，
+  由后端加 token 并做字段裁剪（不把内部字段泄给浏览器）。分类页/标签云由后端调 `/tags/top`、`/facets` 后直接返回，
+  不需要在前端或数据库里二次汇总。
 - 前端**不要**直接调 searchd（除非内网且无鉴权）；否则 token 会暴露在浏览器。
 - 管理台（`/admin`）只给运维用，不要接进业务页面。
 

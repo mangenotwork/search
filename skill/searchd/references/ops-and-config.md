@@ -18,7 +18,7 @@
 ./searchd -config config.yaml
 
 # 版本（必须与 /healthz 的 version 一致）
-./searchd -version      # searchd v1.0.5 (commit xxxx, built ...)
+./searchd -version      # searchd v1.0.6 (commit xxxx, built ...)
 
 # Docker（数据目录固定 /opt/searchd/data，容器内监听 18888）
 docker build -t searchd .
@@ -72,6 +72,10 @@ auto_tags:                   # v1.0.4：写入时自动提取标签（默认开�
 search:
   warmup_terms: 200          # 启动后预热门词，降低冷启动首查延迟
   postings_cache_blocks: 4096 # 倒排块缓存（0 关闭）
+
+facets:                      # v1.0.6：标签聚合 / facet 的结果缓存与扫描上限
+  cache_seconds: 30          # 聚合结果 TTL；0=不缓存。任何写入/重建都会立即使其失效
+  max_scan_docs: 0           # >0 时限制单次全库扫描文档数（截断时 partial=true）；0=不限
 
 suggest:
   enabled: true
@@ -177,6 +181,8 @@ searchd rebuild -config config.yaml -index blog
 - **同一数据目录只能起一个实例**（没有跨进程锁）。
 - **深分页 10000**、`size ≤ 100`。
 - **短语是 AND 近似**，不校验相邻。
-- **无聚合/无向量/无数值范围查询**：排序、过滤要自己做（searchd 只做倒排匹配 + 字段）。
+- **聚合能力有边界**：v1.0.6 支持 keyword 字段的全库标签 TopN / facet / 分组统计；
+  无 SQL 式任意聚合、无 JOIN、无向量、无数值范围查询。字段未进倒排时聚合是全库扫描 O(N)，
+  大语料请给标签/分类字段建 keyword 倒排（或 `auto_tags.index: true`）。
 - **无 `search_after` 游标**。
 - WAND 类高级剪枝未实现（不影响正确性，只是高 df 场景的极限性能）。

@@ -1,8 +1,8 @@
-﻿# searchd — 轻量级倒排搜索服务
+# searchd — 轻量级倒排搜索服务
 
 > 🌐 **中文** | [English](README.en.md) ｜ 英文文档入口：[README.en.md](README.en.md) ｜ 全部文档的中英对照见 [§9 文档](#9-文档中英对照)
 
-`v1.0.5` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
+`v1.0.6` ｜ 详见 [CHANGELOG.md](CHANGELOG.md)
 
 单机、单二进制、零外部依赖的全文搜索服务。面向 **100 万以内**数据：输入 `key` + 动态字段（title/author/content/tags…），
 返回关键词命中的 `key`、相关性得分、命中位置与服务端高亮，并支持**词项前缀 / 拼音 / 首字母联想**。
@@ -33,7 +33,7 @@
 # ② 安装到 DeepSeek Harness 的 skills 目录（Claude Code 等工具同理，放各自的 skills 目录）
 Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"
 
-# ③ 接入前自检：16 项，只写临时索引，跑完自动清理
+# ③ 接入前自检：19 项，只写临时索引，跑完自动清理
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\skill\searchd\scripts\smoke.ps1 -Base http://127.0.0.1:18888
 ```
 
@@ -62,7 +62,7 @@ Skill 不是一篇长文档，而是**决策树 + 可照抄的配方**：
 | Skill 内容 | AI 据此产出 |
 |---|---|
 | `SKILL.md` §0 前置检查 | 先验 `/healthz`、版本、目标索引是否存在，**不确认就不写代码** |
-| `SKILL.md` §4 硬约束（11 条） | 深分页 10000、`size≤100`、`multi_value` 默认 true、中文切词、短语是 AND 近似、key 必须编码…… 一开始就避开坑 |
+| `SKILL.md` §4 硬约束（13 条） | 深分页 10000、`size≤100`、`multi_value` 默认 true、中文切词、短语是 AND 近似、聚合字段必须 keyword、缓存与扫描边界…… 一开始就避开坑 |
 | `SKILL.md` §7 反模式 | 不用 ES DSL、不每次 `rebuild`、不一条一请求、不把 searchd 当数据库 |
 | `recipes/blog-search.md` | 建索引 JSON → search client（6 个方法）→ 生命周期钩子 → `/api/search` → 前端 → 验证命令 |
 | `recipes/frontend-integration.md` | 防抖 + `AbortController`、下拉渲染、**高亮安全渲染（防 XSS）**、空态、分页上限 |
@@ -71,9 +71,9 @@ Skill 不是一篇长文档，而是**决策树 + 可照抄的配方**：
 
 ### 为什么敢让 AI 直接改代码
 
-- Skill 里的**参数、默认值、错误码、限制**全部按 v1.0.5 的**实测行为**写的，不是猜的
-  （例：深分页 400、`/healthz` 裸响应、`keyword` 不折叠大小写、`fields` 单值是字符串多值是数组）。
-- 自带**冒烟脚本**：AI 改完可以让它跑一遍，16 项覆盖 写入→搜索→高亮→位置→联想→删除→错误分支。
+- Skill 里的**参数、默认值、错误码、限制**全部按 v1.0.6 的**实测行为**写的，不是猜的
+  （例：深分页 400、`/healthz` 裸响应、`keyword` 不折叠大小写、`fields` 单值是字符串多值是数组、聚合 `size≤200`）。
+- 自带**冒烟脚本**：AI 改完可以让它跑一遍，19 项覆盖 写入→搜索→高亮→位置→联想→标签聚合→删除→错误分支。
 - 接入前先跑冒烟，接入后再跑一次，结果不一致就是接线错了。
 
 ### 接入后你会得到什么
@@ -90,6 +90,7 @@ Skill 不是一篇长文档，而是**决策树 + 可照抄的配方**：
 - 搜索框联想（词项前缀 / 拼音全拼 / 首字母）
 - 发布/编辑/删除自动同步索引，历史数据一键回填
 - 写入时可选：**HTML 正文自动清洗**、**自动提取标签**（v1.0.4，默认开启）
+- **标签聚合 / 分类页**（v1.0.6）：全库 TopN 标签、facet、按分类分组统计，由 searchd 直接返回
 
 ### 看真实案例（推荐先读）
 
@@ -98,7 +99,7 @@ Skill 不是一篇长文档，而是**决策树 + 可照抄的配方**：
 | 案例 | 规模 | 结果 |
 |---|---|---|
 | [案例一：法律科普文章库](docs/CASES-ai-integration.md#案例一201-篇法律科普文章库做成可搜索的-web-阅读站) | 201 篇 Markdown | 一句话需求，AI 在 39 秒内读完 skill 并交付带联想/高亮/分页的 Web 阅读站，`live_docs=201` 对账通过 |
-| [案例二：体育文明史博客](docs/CASES-ai-integration.md#案例二15-篇体育文明史博客站内搜索--联想) | 15 篇长文 | AI 从零建站 + 部署 searchd + 导入 + 前端，`docs=15`，`q=举国体制` 命中 8 篇，冒烟 16/16 |
+| [案例二：体育文明史博客](docs/CASES-ai-integration.md#案例二15-篇体育文明史博客站内搜索--联想) | 15 篇长文 | AI 从零建站 + 部署 searchd + 导入 + 前端，`docs=15`，`q=举国体制` 命中 8 篇，冒烟 16/16（当时版本 v1.0.5） |
 
 全文：[docs/CASES-ai-integration.md](docs/CASES-ai-integration.md)（含 AI 常犯偏差与接入清单）
 
@@ -109,7 +110,7 @@ Skill 不是一篇长文档，而是**决策树 + 可照抄的配方**：
 | 适合 | 想让 AI 直接改项目代码 | 想自己控制每一步 / 需团队评审 |
 | 起点 | [§0](#0-让-ai-帮你的项目接上搜索推荐) ｜ [skill/searchd/SKILL.md](skill/searchd/SKILL.md) | [§1 5 分钟上手](#1-5-分钟上手) ｜ [docs/INTEGRATION-GUIDE.md](docs/INTEGRATION-GUIDE.md) |
 | 产出 | 建索引 / 客户端 / 同步钩子 / 前端都按你项目结构落地 | 你按指南逐步自己写 |
-| 自检 | `scripts/smoke.ps1`（16 项） | 同一个脚本，两种方式都适用 |
+| 自检 | `scripts/smoke.ps1`（19 项） | 同一个脚本，两种方式都适用 |
 
 > 开发人员完整接入指南：[docs/INTEGRATION-GUIDE.md](docs/INTEGRATION-GUIDE.md)
 > （含 Node/Go 客户端示例、前端安全渲染、错误处理与上线检查清单）。
@@ -215,6 +216,46 @@ curl -G 'http://127.0.0.1:18888/v1/indices/news/suggest' --data-urlencode 'q=fuc
 | POST | `/v1/indices/{name}/tags/extract` | 对任意文本抽取 `{title,content,size}` 或 `{fields}` |
 | POST | `/v1/indices/{name}/tags/recompute` | 按当前语料重算落盘标签（= 在线重建） |
 
+## 2.7 标签聚合 / 分类页（v1.0.6）
+
+分类功能不需要自己扫库汇总：searchd 直接返回全库标签 TopN、facet 与分组统计。
+
+```bash
+# 全库前 20 个标签（默认 field=auto_tags，一行拿到结果）
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/tags/top?size=20"
+
+# 业务标签 + 分类的全库 facet
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags,category&size=10"
+
+# 分组统计：每个分类下的 Top 标签
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags&group_by=category&group_size=20"
+```
+
+```json
+{"code":0,"data":{
+  "field":"auto_tags","size":20,"order_by":"count",
+  "docs":430,"total_terms":57,
+  "items":[{"term":"go","count":55,"ratio":0.1279}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":8.1
+}}
+```
+
+**排序统计口径（固定，直接取用）**：
+
+- `count` = **包含该标签的存活文档数**（文档频率，不是词频/出现次数）；同一文档重复值只算 1 次。
+- `count` 降序；相同 `count` 按标签字典序升序；`ratio = count/docs`。
+- `total_terms` 是过滤后的候选标签总数（不受 `size` 截断）。
+- 字段必须是 `keyword`。`auto_tags` 默认 `index:false` → `source=scan`（全库扫描 O(N)）；
+  大语料建议 `auto_tags.index: true` 或自建 keyword 标签字段 → `source=index`（倒排快路径）。
+- 结果缓存 30 秒（`facets.cache_seconds`），任何写入/重建立即失效。
+- 另见 [skill 聚合接口说明](skill/searchd/references/api.md)（§3.5 标签聚合 / facet / 分组统计）。
+
+相关接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/indices/{name}/tags/top` | 全库标签 TopN（`field` / `size` / `min_count` / `sort`） |
+| GET | `/v1/indices/{name}/facets` | facet（`fields`）与分组统计（`group_by`） |
 
 ## 3. HTTP API
 > **对接开发**请看 [docs/INTEGRATION-GUIDE.md](docs/INTEGRATION-GUIDE.md)：从建索引到上线运维的完整接入指南，
@@ -297,6 +338,13 @@ bulk 每行一篇，`{"delete":{"key":"..."}}` 表示删除：
 
 `POST /v1/indices/{name}/suggest/reload` 立即重建联想索引。
 
+### 标签聚合（v1.0.6）
+
+| 方法 | 路径 | 说明 |
+---|---|---|
+| GET | `/v1/indices/{name}/tags/top` | 全库标签 TopN；`count`=存活文档数，`sort=count\|term`，`size≤200` |
+| GET | `/v1/indices/{name}/facets` | 通用 facet（`fields`，最多 8 个）与分组统计（`group_by`）；字段必须 `keyword` |
+
 ### 运维
 
 `GET /healthz` → `{"status":"ok","version":"...","uptime_ms":...,"indices":[...],"disk_writable":true}`
@@ -378,6 +426,8 @@ SEARCHD_SERVER_ADDR=0.0.0.0:18000 SEARCHD_DATA_PATH=/var/lib/searchd ./searchd
 | `data.strip_html` | false | **写入时自动清洗可检索字段的 HTML**（去标签/脚本/注释、解码实体、折叠空白）；字段级 `html: true` 可单独开启 |
 | `search.warmup_terms` | 200 | 启动后在后台预热的词数（按 df 取前 N） |
 | `search.postings_cache_blocks` | 4096 | 每段倒排块缓存条数（0 关闭） |
+| `facets.cache_seconds` | 30 | 标签聚合/facet 结果缓存时间（0=不缓存；写入/建立即失效） |
+| `facets.max_scan_docs` | 0 | 全库扫描文档数上限（>0 时截断，响应 `partial=true`；0=不限） |
 | `server.token` / `server.tokens` | 空 | 静态 token 鉴权（空=不鉴权） |
 | `server.rate_limit_qps` | 0 | 按客户端 IP 的令牌桶 QPS 上限（0=不限流） |
 | `server.rate_burst` | 0 | 令牌桶容量 |
@@ -389,7 +439,7 @@ SEARCHD_SERVER_ADDR=0.0.0.0:18000 SEARCHD_DATA_PATH=/var/lib/searchd ./searchd
 | `log.slow_query_ms` | 50 | 超过即记录慢查询 |
 | `suggest.pinyin` | true | 拼音/首字母联想 |
 
-## 5.9 一键安装脚本（v1.0.5）
+## 5.9 一键安装脚本（v1.0.5 起）
 
 不想手写配置：用 skill 自带的安装脚本，四种模式 + 自动生成 `config.yaml` + 启动后自检 `/healthz`。
 
@@ -469,7 +519,9 @@ docker run -d -p 18888:18888 \
 - **短语查询**目前是「同子句内 AND」的近似，不校验相邻位置（P2）。
 - **深分页**上限 10000，未实现 `search_after`。
 - **跨进程锁**未实现（同一数据目录请只起一个实例）。
-- 只支持文本倒排：无向量、无聚合、无数值范围查询。
+- 只支持文本倒排：**支持 keyword 字段的标签聚合 / facet / 分组统计**（v1.0.6）；
+  无向量、无数值范围查询、无 SQL 式任意聚合与 JOIN。标签字段未进倒排时聚合会全库扫描（O(N)），
+  大语料请给标签/分类字段建 keyword 倒排。
 
 ## 8. 开发
 
@@ -510,7 +562,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\skill\searchd\scripts\
 ```
 
 Skill 结构：`SKILL.md`（入口/硬约束/反模式）+ `references/`（api、schema、查询、联想、运维、排错）
-+ `recipes/`（博客接入、前端、后端同步）+ `scripts/smoke.ps1`（16 项冒烟）。
++ `recipes/`（博客接入、前端、后端同步）+ `scripts/smoke.ps1`（19 项冒烟）。
 
 ### 仓库约定（哪些不入库）
 

@@ -51,6 +51,9 @@ curl -s ".../search?q=%E6%B3%9B&with_fields=true"          # 看命中了哪些
 | 400 | `字段 subtitle 不允许多值` | 该字段 `multi_value:false` 却传了数组 | 改成单值，或改 schema |
 | 400 | `analyzer 不可用` | 建索引时写了不支持的 analyzer | 用 `zh`/`en`/`keyword` |
 | 400 | `字段 xxx 未存储，无法重建（需 stored=true）` | `rebuild` 需要 stored 原文 | 重建前把所有 indexed 字段设为 stored |
+| 400 | `聚合字段 xxx 必须是 keyword 分析器` | 聚合只支持 keyword 字段 | 标签/分类字段改 `analyzer:"keyword"` 后重建，或另建 keyword 字段 |
+| 400 | `字段 xxx 必须 stored=true 才能聚合` | 字段未进倒排，且没存原文 | 开 `stored:true`，或让字段 `indexed:true` 走倒排快路径 |
+| 400 | `size 取值 1..200` / `group_size 取值 1..200` / `sort 仅支持 count / term` | 聚合参数越界或拼错 | 按 API 参考修正；`size` 不是搜索的 100 上限 |
 | 404 | `索引不存在` | 索引名写错 / 未创建 / 已删除 | `GET /v1/indices` 确认 |
 | 404 | `文档不存在` | key 不存在或已删 | 检查 key |
 | 404 | `接口不存在: /v1/xxx` | 路径拼错 | 对照 API 参考 |
@@ -109,7 +112,19 @@ curl -s ".../search?q=%E6%B3%9B&with_fields=true"          # 看命中了哪些
 | 大量删除后 docs 远大于 live_docs | 未合并 | 等待后台合并，或 `rebuild` |
 | 写中文 key 报 404 | URL 里 key 未编码 | 对 key 做 `encodeURIComponent` / `url.PathEscape` |
 
-## I. 版本与部署不一致
+## I. 标签聚合（`/tags/top`、`/facets`）
+
+| 现象 | 原因 | 动作 |
+|---|---|---|
+| `items: []`，但确实有标签 | 字段没值 / `auto_tags` 被关闭 / 索引为空 | 查 `GET doc` 是否有该字段；确认 `docs>0` |
+| `count` 比预期小 | 口径是**文档数**不是词频：同一文档重复值只算 1 次；已删文档不计 | 需要词频请用 `tf`，别拿 `count` 当出现次数 |
+| `source=scan` 且很慢 | 字段未进倒排，走全库原文扫描 O(N) | 给标签/分类字段建 `keyword` 倒排（`auto_tags.index: true` 或自建字段） |
+| `partial=true` | 命中了 `facets.max_scan_docs` 截断 | 调大/设 0；或让字段走倒排 |
+| 聚合值被拆成单个字/词 | 字段用了 `zh` 而不是 `keyword` | 用 `keyword` 字段（已入库数据需重建/重刷） |
+| `cache_hit` 长期 true 但数据像旧的 | 30 秒 TTL 内的正常复用；写入后应自动失效 | 确认写入确实成功（`code=0`）；跨进程多实例不支持共享缓存 |
+| 分组结果很慢/很多 | `group_by` 总是全库扫描；分组字段基数过高 | 用低基数字段（`category`），别用 `tags` 本身做 `group_by` |
+
+## J. 版本与部署不一致
 
 ```bash
 searchd -version                 # 二进制版本
@@ -118,7 +133,7 @@ curl -s .../healthz              # 运行中进程版本
 
 两者不一致 → 部署的是旧二进制，或启动的是另一个实例（端口/容器）。
 
-## J. 收集信息再反馈
+## K. 收集信息再反馈
 
 遇到 500 或疑难时，附上这些信息能快速定位：
 

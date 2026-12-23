@@ -1,4 +1,4 @@
-# Inverted Search Service — Design Document v1.0
+# Inverted Search Service — Design Document v1.0 (v1.0.6 adds tag aggregation)
 
 > 🌐 [中文](DESIGN.md) | **English**
 
@@ -25,7 +25,7 @@
 | Windows/Linux build | NFR-8 | No `unix` package, no mmap, paths via `filepath` |
 | No external dependencies | NFR-9 | Single binary; Go dependencies ≤ 5 direct dependencies |
 
-**Core trade-off**: give up the complex features of a "general-purpose search engine" (distributed, aggregations, near-real-time indexer, complex DSL) in exchange for "single node, 1M docs, deploy-and-use, millisecond responses".
+**Core trade-off**: give up the complex features of a "general-purpose search engine" (distributed, SQL-style complex aggregation, near-real-time indexer, complex DSL) in exchange for "single node, 1M docs, deploy-and-use, millisecond responses". v1.0.6 only adds keyword-field aggregation that directly serves category/tag scenarios (Top-N / facets / grouped statistics); it is not a general-purpose aggregation engine.
 
 ---
 
@@ -807,6 +807,51 @@ block(64 entries): maxDF (max df in the block, used for pruning)
 - `fields` come from the term's `fieldMask` and match the search-side field config (indexed fields ≤64).
 - At query time the trie can optionally be used for "term existence" checks (FR-4.13): nonexistent terms are skipped directly, saving pointless disk scans; this check is an internal optimization and does not change results.
 
+### 8.8 Aggregation: tag Top-N / facets / grouped statistics (added in v1.0.6)
+
+**Goal**: category pages, tag clouds, sidebar "popular tags", per-category grouped statistics. Until now such needs
+had to be totalled up by the site walking the documents itself; from v1.0.6 searchd returns them, with the counting
+contract fixed server-side.
+
+**Counting contract**:
+
+- `count` = **number of live documents containing that value** (document frequency), not term frequency/occurrences;
+  a repeated value inside one document counts once; deleted documents are excluded;
+- sorted by `count` descending, ties by value ascending (reproducible and pageable);
+- `ratio = count / docs`; for grouped facets the denominator of the group's `ratio` is the group's document count;
+- `total_terms` / `total_groups` are the post-filter candidate totals and are not affected by `size` / `group_size` truncation.
+
+**Two counting paths**:
+
+| Path | Trigger | Implementation | Complexity | Response marker |
+|---|---|---|---|---|
+| Posting fast path | field `indexed:true`, `analyzer:keyword`, no `group_by` | walk the term dictionary → fetch the `(term, field)` postings → check each entry against the segment-level live bitmap and count | O(term-dictionary size + Σdf); no docstore decompression | `source=index` |
+| Full-index scan | field is only stored (such as `auto_tags` by default), or `group_by` co-occurrence is required | read stored text document by document, dedupe the field values and count; `facets.max_scan_docs` can truncate it | O(N) (docstore decompression required) | `source=scan`; `partial=true` when truncated |
+
+- The fast path **must not simply sum the term dictionary's `DF`**: `DF` includes deleted documents, so live-bitmap filtering is mandatory;
+- Grouped statistics depend on the co-occurrence of values of different fields inside one document, so they always take the scan path; the group field should be low-cardinality (e.g. `category`), never a high-cardinality multi-value field such as `tags`;
+- Multi-value fields: a document counts once per distinct value; if the group field is multi-value, the document enters several groups.
+
+**Why no facet summaries in the segment format**: it would introduce a format version and full-rebuild cost. The term
+dictionary already provides candidate values and postings, and live-bitmap filtering yields exact counts; fields that are
+not indexed only have raw text, so scanning is the only option.
+
+**Cache and invalidation**:
+
+- Each index keeps a write generation `aggGen`: any upsert / delete / rebuild increments it;
+- Results are cached per `(field set, group_by)`; an entry hits when the generation is unchanged and `facets.cache_seconds`
+  (default 30 s) has not elapsed; results truncated by `max_scan_docs` are not cached;
+- Only complete counts are cached; `size` / `min_count` / `sort` are applied when building the response, so requests with
+  different parameters can reuse the same entry.
+
+**Field constraints**:
+
+- Aggregation fields must be `analyzer:"keyword"`: `zh` splits tags/categories into words, so what is aggregated would not be the business value;
+- Without `group_by` a field must be `stored:true` or indexed; with `group_by` all participating fields and the group field must be `stored:true`.
+
+**Explicitly not doing** (keeping the lightweight positioning): SQL-style arbitrary aggregation, JOINs, numeric-range
+facets, vectors/KNN, and filtered facets with a `q` filter (to be evaluated for v1.1).
+
 ---
 
 ## 9. Positions and highlighting
@@ -890,7 +935,7 @@ block(64 entries): maxDF (max df in the block, used for pruning)
     "title":   {"indexed":true,"stored":true,"weight":3.0,"analyzer":"zh","positions":true},
     "author":  {"indexed":true,"stored":true,"weight":1.5,"analyzer":"keyword","positions":false},
     "content": {"indexed":true,"stored":true,"weight":1.0,"analyzer":"zh","positions":true},
-    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","positions":true,
+    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","positions":false,
                 "multi_value":true,"position_gap":100}
   },
   "settings": {"k1":1.2,"b":0.75,"order_weight":0.0,"time_weight":0.0,
@@ -1023,6 +1068,65 @@ Response fields: `items[].text` the term, `df` popularity, `fields` the names of
 
 `POST /v1/indices/{name}/suggest/reload` → `{"rebuilt":true,"terms":1023456,"pinyin_entries":1834210,"took_ms":1420,"mode":"trie","pinyin_available":true}`
 
+#### Tag aggregation (v1.0.6)
+
+`GET /v1/indices/{name}/tags/top?field=auto_tags&size=20&min_count=1&sort=count`
+
+| Parameter | Default | Description |
+|---|---|---|
+| `field` | `auto_tags` | field to aggregate; must be `analyzer:keyword` |
+| `size` | 20 | 1..200 (out of range → 400) |
+| `min_count` | 1 | only return tags whose document count is ≥ this value |
+| `sort` | `count` | `count` (document count descending) / `term` (lexicographic) |
+
+```json
+{"code":0,"data":{
+  "field":"auto_tags","size":20,"order_by":"count",
+  "docs":430,"total_terms":57,
+  "items":[{"term":"go","count":55,"ratio":0.1279},
+           {"term":"缓存","count":31,"ratio":0.0721}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":8.1
+}}
+```
+
+`GET /v1/indices/{name}/facets?fields=tags,category&size=10&min_count=1&group_by=&group_size=20`
+
+| Parameter | Default | Description |
+|---|---|---|
+| `fields` | required | comma-separated, at most 8; must be keyword |
+| `size` | 10 | entries per field / per group, 1..200 |
+| `min_count` | 1 | minimum document count for a facet value |
+| `group_by` | — | group field (keyword + stored); empty = whole-index facets |
+| `group_size` | 20 | cap on the number of groups, 1..200 |
+
+Without `group_by`:
+
+```json
+{"code":0,"data":{
+  "fields":["tags","category"],"docs":430,"size":10,
+  "facets":{"tags":[{"value":"Go","count":55,"ratio":0.1279}],
+            "category":[{"value":"tech","count":210,"ratio":0.4884}]},
+  "source":"index","partial":false,"cache_hit":false,"took_ms":2.2
+}}
+```
+
+With `group_by` (returns no `facets`, only `groups`):
+
+```json
+{"code":0,"data":{
+  "fields":["tags"],"docs":430,"size":10,"group_by":"category","group_size":20,
+  "total_groups":6,
+  "groups":[{"value":"tech","count":210,
+             "facets":{"tags":[{"value":"Go","count":42,"ratio":0.2}]}}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":12.4
+}}
+```
+
+- `count` is the number of live documents containing that value (document frequency), descending by default;
+  `ratio = count/docs`; for grouped facets the denominator of the group's `ratio` is the group's document count.
+- `source=index` is the posting fast path; `source=scan` is a full-index scan (field not indexed, or `group_by`).
+- `partial=true` means the scan was truncated by `facets.max_scan_docs`, so the counts are incomplete.
+
 #### Operations
 
 `GET /healthz` → `{"status":"ok","indices":["news"],"disk_writable":true}`
@@ -1101,6 +1205,9 @@ data:
 search:
   concurrency: 16
   candidate_pool: 2000
+facets:                      # v1.0.6: tag aggregation / facets
+  cache_seconds: 30          # aggregation result TTL; 0 = no cache; invalidated by any write/rebuild
+  max_scan_docs: 0           # >0 limits the documents read by a full-index scan; truncation sets partial=true
 suggest:
   enabled: true
   refresh_interval: 5s      # 0 = synchronous rebuild on every write (slow, but immediate)
@@ -1310,7 +1417,7 @@ Autocomplete (prefix + top-10): ≤ 2 ms (trie); ≤ 3 ms (pinyin key table); �
 | 20 | WAND / BlockMaxWAND | ImpactsDISI + WAND | **two phases: exact total + block-max WAND** | ✅ Added this round | §8.2 |
 | 21 | Multi-value fields | supported, separated by positionIncrementGap | **valueIdx + position_gap, highlighting per value** | ✅ Added this round | §4.3, §5.4, §9.4 |
 | 22 | payloads | supported | not supported | ❌ Not implemented | §19.5 |
-| 23 | BKD numeric index / vectors / aggregations | points, KNN, facets | not done (text inverted index only) | ❌ Out of scope | §19.5 |
+| 23 | BKD numeric index / vectors / SQL-style aggregation | points, KNN, generic facets | not done (text inverted index only; v1.0.6 supports tag facets on `keyword` fields only) | ❌ Out of scope | §19.5, §8.8 |
 | 24 | Index sorting / compound files / multi-level skip list | optional | v1.1 | ⏳ Deferred | §8.6 |
 
 > Verdict legend: ✅ implemented/aligned; ⚖️ deliberate optimization (deviates but fits this scenario better); ⏳ explicitly deferred; ❌ explicitly not done.
@@ -1341,7 +1448,7 @@ Autocomplete (prefix + top-10): ≤ 2 ms (trie); ≤ 3 ms (pinyin key table); �
 |---|---|
 | payloads (term-attached data) | no business need |
 | BKD / points (numeric range queries) | text inverted index only |
-| vectors / KNN / aggregation facets | out of scope (the positioning is a lightweight full-text search) |
+| vectors / KNN / SQL-style arbitrary aggregation | out of scope (the positioning is a lightweight full-text search); v1.0.6 only does tag facets on `keyword` fields |
 | compound files (CFS), index sorting | no benefit for single-node deployment |
 | general query DSL / scoring plugin ecosystem | not building a general-purpose search engine |
 

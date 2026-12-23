@@ -138,7 +138,7 @@ runtime:
 ```bash
 B=http://127.0.0.1:18888
 
-curl -s $B/healthz                      # {"status":"ok","version":"v1.0.5",...}
+curl -s $B/healthz                      # {"status":"ok","version":"v1.0.6",...}
 curl -s $B/admin -o /dev/null -w '%{http_code}\n'   # 200（页面免鉴权）
 curl -s -H "Authorization: Bearer $TOKEN" $B/v1/indices   # 带 token 时
 ```
@@ -155,11 +155,11 @@ curl -s $B/v1/indices/_boot/docs/boot-1     # fields 里应有 auto_tags
 curl -s -X DELETE $B/v1/indices/_boot       # 清理
 ```
 
-最后跑 16 项冒烟（只写临时索引，跑完自动清理）：
+最后跑 19 项冒烟（只写临时索引，跑完自动清理）：
 
 ```powershell
 powershell -File scripts/smoke.ps1 -Base http://127.0.0.1:18888
-# 期望：结果: 通过 16 / 失败 0
+# 期望：结果: 通过 19 / 失败 0
 ```
 
 ---

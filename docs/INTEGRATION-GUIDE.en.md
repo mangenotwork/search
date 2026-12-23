@@ -3,7 +3,7 @@
 > 🌐 [中文](INTEGRATION-GUIDE.md) | **English**
 
 > For **developers**. After reading this guide you can complete it all on your own: create an index → ingest data → implement search/highlight/autocomplete → go live and operate.
-> Doc version: **v1.0.5**. All service address examples use `http://127.0.0.1:18888`.
+> Doc version: **v1.0.6**. All service address examples use `http://127.0.0.1:18888`.
 >
 > For the AI-facing version see [skill/searchd/SKILL.md](../skill/searchd/SKILL.en.md);
 > for two real-world case studies (prompts, validation data, screenshots) see [CASES-ai-integration.md](CASES-ai-integration.en.md);
@@ -63,9 +63,9 @@ index size ~1.09× the raw text, resident memory ~265MB).
 | It is **not** | Which means |
 |---|---|
 | **Not a database** | Only stores what search needs (inverted index + stored fields); business data still lives in your DB, `key` is the only external identifier |
-| **Not Elasticsearch** | No DSL/aggregation/vector search/numeric range queries; the query syntax is only `q=term +must -exclude field:term "phrase"` |
+| **Not Elasticsearch** | No universal DSL / numeric facets / vector search; the query syntax is only `q=term +must -exclude field:term "phrase"`. v1.0.6 adds only **tag aggregation for keyword fields** (§4.7) |
 | **Not distributed** | Single machine, single instance, no replicas and no shards; one data directory can only back one process |
-| **Not a real-time data warehouse** | No JOIN, no aggregate statistics, no complex analytics; sorting/filtering logic is yours to do in the business layer |
+| **Not a real-time data warehouse** | No JOIN, no SQL-style arbitrary aggregation, no complex analytics; v1.0.6 tag aggregation (Top-N tags / facet / grouped statistics) is the only aggregation capability — do any further reporting in your business DB |
 | **No deep paging** | At most to the 10000th hit (`page*size ≤ 10000`); anything deeper needs a cursor approach |
 | **Phrases are not exactly adjacent** | `"类型参数"` means "both terms must appear", an approximation; adjacency is not verified |
 | **No result cache/cursor** | No `search_after`, no query result cache |
@@ -79,7 +79,7 @@ index size ~1.09× the raw text, resident memory ~265MB).
 | Autocomplete that behaves like "type and see suggestions" | ✅ Term + pinyin built in |
 | Single machine, want the service up with one command | ✅ Single binary |
 | Need multiple replicas, high availability, horizontal scaling | ❌ Switch to Elasticsearch/OpenSearch or build your own sharding |
-| Need aggregate reports, complex filtering, vector search | ❌ Out of scope |
+| Need aggregate reports, complex filtering, vector search | ❌ Out of scope (except tag/category Top-N and grouped statistics, see §4.7) |
 | Data volume >1 million and still growing | ⚠️ Evaluate index splitting or switching solutions |
 | Need to "page to the 100,000th result" | ❌ Deep paging unsupported |
 
@@ -122,7 +122,7 @@ Confirm it's alive:
 
 ```bash
 curl http://127.0.0.1:18888/healthz
-# {"status":"ok","version":"v1.0.5","uptime_ms":1234,"indices":[],"disk_writable":true}
+# {"status":"ok","version":"v1.0.6","uptime_ms":1234,"indices":[],"disk_writable":true}
 ```
 
 > `/healthz` is a **bare response**, with no `code/msg/data` envelope. Every other endpoint uses the unified envelope, so don't parse them with the same code path.
@@ -137,7 +137,7 @@ curl -X PUT http://127.0.0.1:18888/v1/indices/blog \
   "fields": {
     "title":   {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content": {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
-    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "category":{"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "cover":   {"indexed":false,"stored":true}
   }
@@ -272,7 +272,7 @@ So for enum fields make sure the "value written" and the "value queried" are byt
     "title":    {"indexed":true,"stored":true,"positions":true,"weight":2.5,"analyzer":"zh"},
     "content":  {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
     "heading":  {"indexed":true,"stored":true,"weight":2.0,"analyzer":"zh"},
-    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "version":  {"indexed":true,"stored":true,"weight":0.5,"analyzer":"keyword"},
     "path":     {"indexed":true,"stored":true,"weight":0.3,"analyzer":"keyword"}
   }
@@ -556,6 +556,63 @@ auto_tags:
 - When bulk-backfilling historical data, tags are generated **at write time** (using the corpus statistics of that moment);
   run `tags/recompute` once after the whole backfill so the tags match the final corpus.
 
+### 4.7 Tag aggregation and category pages (v1.0.6)
+
+Category pages, tag clouds and the sidebar's "popular tags" no longer require you to walk every article and aggregate:
+searchd returns the statistics directly. One prerequisite: **tag/category fields must use `analyzer: "keyword"`**
+(`zh` would split a value into terms, so what you aggregate would not be a business tag).
+
+```bash
+# Site-wide top 20 tags: defaults to auto_tags; count = number of live documents containing the tag
+curl -s "http://127.0.0.1:18888/v1/indices/blog/tags/top?size=20"
+# Want the business tags you write yourself: &field=tags
+
+# Generic facet (multiple fields)
+curl -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags,category&size=10"
+
+# Grouped statistics: how many articles per category, plus the top tags in each group
+curl -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags&group_by=category&group_size=20"
+```
+
+**Defaults and limits**: `/tags/top` `size=20` (max 200), `/facets` `size=10` (max 200); `group_size=20` (1..200);
+`min_count=1`; out-of-range `size`/`group_size` returns 400; `sort=count` by default, accepts `count` or `term`.
+
+**Ranking and metric definition (fixed; clients no longer need to compute)**:
+
+| Item | Rule |
+|---|---|
+| `count` | **number of live documents** containing that value (document frequency, not term frequency/occurrences) |
+| Repeated value inside one document | counts once; for multi-value fields each distinct value counts once |
+| Sorting | `count` desc, ties by value asc (lexicographic) |
+| `ratio` | `count / docs`; when grouped, the in-group `ratio` denominator is the group's document count |
+| `total_terms` / `total_groups` | candidate totals after filtering, not affected by `size` / `group_size` truncation |
+| Deleted documents | not counted (aggregation is over live documents) |
+
+**Performance and paths** (`source` is observable in the response):
+
+- `source=index`: the field is already in the inverted index and there is no `group_by`; counts come from postings, fast and exact; suitable for large corpora.
+- `source=scan`: the field is not in the inverted index (the `auto_tags` default), or `group_by` is used; a full scan O(N).
+  For large sites, build keyword inverted indexes for tag/category fields (or set `auto_tags.index: true` and run `tags/recompute`).
+- Results are cached (`facets.cache_seconds`, default 30 seconds); any write/rebuild invalidates the cache immediately.
+- `facets.max_scan_docs > 0` caps how many docs one scan may touch; when truncated the response has `partial=true`, and the counts are incomplete — do not present them as exact.
+
+Backend example (don't expose these details to the browser):
+
+```js
+// GET /api/home/facets → tag cloud + categories
+app.get("/api/home/facets", async (_req, res) => {
+  const [top, cats] = await Promise.all([
+    searchClient.tagsTop({ field: "tags", size: 20 }),       // /tags/top
+    searchClient.facets({ fields: "tags", groupBy: "category", groupSize: 20, size: 10 }),
+  ]);
+  res.json({ tags: top.items, categories: cats.groups });    // items/groups are directly renderable
+});
+```
+
+- For a category page that also needs a "category → article list": keep using `/search?q=+category:tech` to fetch keys; aggregation only supplies navigation counts and tags.
+- Aggregation supports keyword fields only; a missing field, a non-keyword field, `stored:false` (and not in the inverted index),
+  `size>200`, `group_size>200`, or an invalid `sort` all return **400** (see the skill's `references/troubleshooting.md`).
+
 ---
 
 ## 5. Implementing Search
@@ -813,6 +870,19 @@ exports.suggest = (prefix, size = 10) =>
 exports.stats = async () => {
   const data = await call(`/v1/indices/${INDEX}/stats`);
   return data.stats;                    // {docs, live_docs, mem_docs, segments, ...}
+};
+
+// v1.0.6 tag aggregation: site-wide Top-N → GET /tags/top
+exports.tagsTop = ({ field = "auto_tags", size = 20, sort = "count", minCount = 1 } = {}) => {
+  const params = new URLSearchParams({ field, size: String(size), sort, min_count: String(minCount) });
+  return call(`/v1/indices/${INDEX}/tags/top?${params}`);
+};
+
+// v1.0.6 generic facet / grouped statistics → GET /facets
+exports.facets = ({ fields, size = 10, groupBy, groupSize = 20, minCount = 1 }) => {
+  const params = new URLSearchParams({ fields, size: String(size), min_count: String(minCount) });
+  if (groupBy) { params.set("group_by", groupBy); params.set("group_size", String(groupSize)); }
+  return call(`/v1/indices/${INDEX}/facets?${params}`);
 };
 ```
 
@@ -1229,6 +1299,8 @@ Failure response body: `{"code":400,"msg":"参数不合法: 深分页超出限�
 | GET | `/v1/indices/{name}/docs/{key}/tags` | Live auto tags (current corpus) | Required |
 | POST | `/v1/indices/{name}/tags/extract` | Extract tags from arbitrary text | Required |
 | POST | `/v1/indices/{name}/tags/recompute` | Recompute persisted tags (= online rebuild) | Required |
+| GET | `/v1/indices/{name}/tags/top` | Site-wide Top-N tags (v1.0.6) | Required |
+| GET | `/v1/indices/{name}/facets` | Facet / grouped statistics (v1.0.6) | Required |
 | PUT | `/v1/indices/{name}/docs/{key}` | Write/overwrite (key encoded by the client, `/` supported) | Required |
 | GET | `/v1/indices/{name}/docs/{key}` | Read stored fields (`/` supported) | Required |
 | DELETE | `/v1/indices/{name}/docs/{key}` | Delete (idempotent, `/` supported) | Required |

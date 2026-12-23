@@ -53,6 +53,7 @@ For comparison: `zh`/`en` lowercase Latin words, so `title:Go` and `title:go` re
 
 When you need "exact filtering + fuzzy search", split the same semantic into two fields: use `keyword` for the enum field to filter with,
 and `zh` for body text to carry natural language (in commands write `+category:技术` to filter and `q=技术` for full-text search).
+`keyword` is also the prerequisite for v1.0.6 tag aggregation: only keyword fields can be used with `/tags/top` and `/facets`.
 
 ## 3. Recommended schema (content site/blog)
 
@@ -64,7 +65,7 @@ and `zh` for body text to carry natural language (in commands write `+category:�
     "title":      {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content":    {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
     "summary":    {"indexed":true,"stored":true,"positions":true,"weight":1.5,"analyzer":"zh"},
-    "tags":       {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":       {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "category":   {"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "author":     {"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "slug":       {"indexed":true,"stored":true,"weight":0.5,"analyzer":"keyword"},
@@ -84,11 +85,14 @@ Design rationale:
   or convert it to plain text yourself before writing `content` (HTML tags in the inverted index add size and interfere with highlighting).
 - **Don't hand-write tag fields anymore**: since v1.0.4, `auto_tags` is generated automatically at write time (on by default).
   Your own declared `tags` are business tags (filled in by users), while `auto_tags` are machine-extracted keywords; the two can coexist and serve different purposes.
+- **Tag/category fields use `keyword`**: the v1.0.6 `/tags/top` and `/facets` endpoints only accept keyword fields;
+  storing tags with `zh` splits them into terms, so what you aggregate is terms rather than business tags. If you also want tags to be
+  full-text fuzzy-searchable, add a separate `tags_text` (`analyzer: zh`) for display/search and keep `tags` (keyword) for filtering and aggregation.
 
 ## 4. Multi-value fields
 
 ```json
-"tags": {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true}
+"tags": {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true}
 ```
 
 Write: `"tags": ["Go", "泛型", "并发"]`

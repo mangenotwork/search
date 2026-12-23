@@ -4,7 +4,7 @@
 
 > Two real cases: after deploying searchd, hand [`skill/searchd/`](../skill/searchd/SKILL.en.md) to an AI coding assistant,
 > and it completes the whole flow "create the index → backend proxy → frontend search page → verify".
-> All screenshots in this document come from actual conversations and run results (the project was v1.0.1 at the time; the current v1.0.5 keeps the API backward compatible).
+> All screenshots in this document come from actual conversations and run results (the project was v1.0.1 at the time; the current v1.0.6 keeps the API backward compatible).
 >
 > Purpose: **reproduce it step by step**. You can copy the prompts, deployment commands, and acceptance criteria straight out of the cases.
 
@@ -19,6 +19,7 @@
 5. Deviations the AI commonly makes, and how to counter them
 6. Operations wrap-up: what to look at in the admin console
 7. When it fits, and when it doesn't
+8. Appendix: after v1.0.6, site-wide Top-20 tags no longer need self-aggregation
 
 ---
 
@@ -175,7 +176,7 @@ it is the candidates the AI got from the `suggest` API):
 
 | Check | Result |
 |---|---|
-| The skill's built-in smoke test | `通过 16 / 失败 0` |
+| The skill's built-in smoke test | `通过 16 / 失败 0` (v1.0.5 at the time; 19 items since v1.0.6) |
 | Index statistics | `docs=15`, `live_docs=15` |
 | `q=橄榄` | 1 hit |
 | `q=举国体制` | 8 hits |
@@ -216,7 +217,7 @@ Both times the request was one sentence, and the AI walked the same path. You ca
 | ④ Backfill data | Batched `docs/bulk` (500–2000 per batch) or `ingest.py` | Reconcile `stats.live_docs` against the source file count |
 | ⑤ Write the backend | Static hosting + `/api/search`, `/api/suggest` proxies (holds the token, trims fields) | Browser requests never hit searchd directly |
 | ⑥ Write the frontend | Debounce, `AbortController`, safe highlight rendering, 10000 pagination fallback, empty state | Searching "税" yields autocomplete, and clicking opens the full text |
-| ⑦ Verify | Run `smoke.ps1` (16 checks) + sample searches | `通过 16 / 失败 0` + sampled hits match expectations |
+| ⑦ Verify | Run `smoke.ps1` (16 checks at the time; 19 since v1.0.6) + sample searches | `通过 16 / 失败 0` + sampled hits match expectations |
 
 Both cases **additionally did self-correction** after ⑦: Case One fixed highlight escaping and XSS, Case Two added the startup script.
 This shows that the AI's output still needs one round of "acceptance + correction", rather than being done the moment it is delivered.
@@ -258,7 +259,7 @@ A checklist derived backward from the two cases; tick it in order:
 
 **Acceptance**
 
-- [ ] `smoke.ps1` → `通过 16 / 失败 0`
+- [ ] `smoke.ps1` → `通过 19 / 失败 0` (19 checks since v1.0.6; 16 before that)
 - [ ] Sample 3–5 high-frequency business terms; the hit counts match manual expectations
 - [ ] The highlighted snippets contain `<em>`, with no garbled tags/entities
 - [ ] After deleting one doc, it is unsearchable immediately
@@ -312,9 +313,43 @@ Three common judgements:
 **Scenarios it does not fit**:
 
 - Needs multiple replicas, high availability, horizontal scaling → switch to Elasticsearch/OpenSearch
-- Needs aggregations, reports, vector search, numeric range filtering → outside its capabilities
+- Needs SQL-style aggregate reports, vector search, numeric range filtering → outside its capabilities;
+  tag/category Top-N and grouped statistics are now covered by v1.0.6's `/tags/top` and `/facets` (see the appendix at the end)
 - Needs to page to the 100,000th result → deep pagination tops out at 10000; switch to a cursor-based scheme
 - Several machines sharing one data directory → single machine, single instance; one data directory can only back one process
+
+---
+
+## Appendix: after v1.0.6, site-wide Top-20 tags no longer need self-aggregation
+
+This case exposed the gap early: **searchd had no site-wide tag summary endpoint**, so category pages / tag clouds
+could only be put together by the site backend walking every article and counting for itself. The conclusion at the time was:
+
+> searchd v1.0.5 had only per-document tags and extraction endpoints, with no site-wide tag aggregation / Top-N / facet / grouped statistics;
+> `/search` also returned only hits and highlights, so "the site's top 20 category tags" could only be aggregated by the site itself.
+
+v1.0.6 closes that gap: one request now returns it, and the metric definition is fixed by the server:
+
+```bash
+# The site's top 20 tags (default field=auto_tags; use &field=tags for business tags)
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/tags/top?size=20"
+```
+
+```json
+{"code":0,"data":{
+  "field":"auto_tags","size":20,"order_by":"count","docs":430,"total_terms":57,
+  "items":[{"term":"go","count":55,"ratio":0.1279},
+           {"term":"缓存","count":31,"ratio":0.0721}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":8.1
+}}
+```
+
+- **Metric**: `count` = number of live documents containing that tag (not term frequency); count desc, ties by tag lexicographic order;
+  `ratio = count/docs`. Clients no longer need to sort or reconcile on their own.
+- **Category pages**: `/facets?fields=tags,category` gives site-wide facets;
+  `/facets?fields=tags&group_by=category` gives "the document count per category + the group's top tags".
+- **Prerequisite**: tag/category fields must be `keyword`; `auto_tags` is `index:false` by default, so aggregation uses a full scan
+  (`source=scan`); large sites can set `auto_tags.index: true` or build their own keyword tag field to use the fast posting path.
 
 ---
 
@@ -324,7 +359,7 @@ If you want to do it exactly like the cases, follow this order:
 
 1. Deploy: `docker compose up -d` (or `./searchd -config config.yaml`), then confirm `/healthz`
 2. Install the skill: `Copy-Item -Recurse -Force .\skill\searchd "$env:USERPROFILE\.dsh\skills\searchd"` (or copy it into the project's `ai/skills/`)
-3. Run the smoke test once: `powershell -File .\skill\searchd\scripts\smoke.ps1 -Base http://127.0.0.1:18888` → 16/16
+3. Run the smoke test once: `powershell -File .\skill\searchd\scripts\smoke.ps1 -Base http://127.0.0.1:18888` → 19/19 (since v1.0.6)
 4. Tell the AI clearly: your article directory + the target outcome + the service address (see the two original quotes above)
 5. Acceptance: reconcile `stats.live_docs` + sample searches + highlight checks + deleted docs are invisible
 6. Wrap-up: check `/admin`, and put the startup script and the import script into the deliverables

@@ -12,7 +12,7 @@
 - 服务地址：`http://127.0.0.1:18888`
 
 > 一键校验（两种方式，均已在本机实测通过）：
-> - Go 版：`go run ./cmd/apicheck -base http://127.0.0.1:18888 -index it-articles` → **88 条全通过**
+> - Go 版：`go run ./cmd/apicheck -base http://127.0.0.1:18888 -index it-articles` → **99 条全通过**
 > - PowerShell 版：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\examples\it-articles-testcases.ps1` → **81 条全通过**
 
 ---
@@ -46,8 +46,8 @@ curl.exe -s -G "http://127.0.0.1:18888/v1/indices/it-articles/search" --data-url
 
 | # | 用例 | 请求 | 预期 | 实测 |
 |---|---|---|---|---|
-| 1.1 | 健康检查 | `curl.exe http://127.0.0.1:18888/healthz` | HTTP 200，`status=ok`，含 `version/uptime_ms/indices/disk_writable` | ✅ 返回 `{"status":"ok","version":"v1.0.5","uptime_ms":...,"indices":["it-articles"],"disk_writable":true}`（**裸响应，不带 code/msg 信封**） |
-| 1.2 | 根路径 | `curl.exe http://127.0.0.1:18888/` | HTTP 200，服务名与版本 | ✅ `data={"service":"searchd","version":"v1.0.5","docs":"/healthz"}` |
+| 1.1 | 健康检查 | `curl.exe http://127.0.0.1:18888/healthz` | HTTP 200，`status=ok`，含 `version/uptime_ms/indices/disk_writable` | ✅ 返回 `{"status":"ok","version":"v1.0.6","uptime_ms":...,"indices":["it-articles"],"disk_writable":true}`（**裸响应，不带 code/msg 信封**） |
+| 1.2 | 根路径 | `curl.exe http://127.0.0.1:18888/` | HTTP 200，服务名与版本 | ✅ `data={"service":"searchd","version":"v1.0.6","docs":"/healthz"}` |
 | 1.3 | 索引列表 | `curl.exe http://127.0.0.1:18888/v1/indices` | `data.indices` 含 `it-articles` | ✅ |
 | 1.4 | 索引统计 | `curl.exe http://127.0.0.1:18888/v1/indices/it-articles/stats` | `stats.docs=430`、`live_docs=430`、`segments=1`；`memory` 含 heap 指标 | ✅ `{"docs":430,"live_docs":430,"mem_docs":0,"segments":1}` |
 | 1.5 | 索引详情 | `curl.exe http://127.0.0.1:18888/v1/indices/it-articles` | 含 `schema.fields` 与 `schema.default_fields` | ✅ 字段 `content,file_type,path,title,topic,version`，默认 `title,content` |
@@ -381,6 +381,26 @@ curl.exe -s "http://127.0.0.1:18888/v1/indices/it-articles/search"
 
 ---
 
+## 11.9 标签聚合（v1.0.6，3 条）
+
+| 编号 | 用例 | 命令 | 预期 |
+|---|---|---|---|
+| 11.9.1 | 标签 TopN（topic） | `.../tags/top?field=topic&size=20` | 200；`order_by=count`；`docs=430`、`total_terms=144`、`source=index`，前 3 个 topic 均 `count=3`（当前语料实测） |
+| 11.9.2 | 多字段 facet | `.../facets?fields=topic,file_type&size=10` | 200；`docs=430`；`file_type` 为 md=287 / txt=143（当前语料实测）；`topic` 数组按 count 降序 |
+| 11.9.3 | 分组统计 | `.../facets?fields=topic&group_by=file_type&group_size=18` | 200；`group_by=file_type`；`total_groups=2`；md 组 `count=287`、txt 组 `count=143`；`source=scan` |
+
+```powershell
+B=http://127.0.0.1:18888/v1/indices/it-articles
+curl.exe -s "$B/tags/top?field=topic&size=20"
+curl.exe -s "$B/facets?fields=topic,file_type&size=10"
+curl.exe -s "$B/facets?fields=topic&group_by=file_type&group_size=18"
+```
+
+> 本语料没有 `auto_tags` 字段；`/tags/top` 默认取 `auto_tags` 时会 400（`聚合字段不存在`），
+> 所以这里显式传 `field=topic`。扫描路径（字段 `indexed:false` + keyword）见 `examples/it-articles-testcases.ps1` 的 `tags_raw` 用例。
+
+---
+
 ## 12. 一致性（3 条）
 
 | # | 用例 | 请求 | 预期 | 实测 |
@@ -464,6 +484,7 @@ Write-Output ""
 | 位置查询 B 端点（单词/多词/字段/错误） | 8.1–8.5 |
 | 联想（词项/全拼/首字母/type/字段/上限/空/无结果/刷新） | 9.1–9.12 |
 | 多值字段（入索引/高亮数组/value_index/单值校验） | 10.1–10.5 |
+| 标签聚合（TopN/facet/分组） | 11.9.1–11.9.3 |
 | 错误码（400/404/405/401/429） | 11.1–11.8、13.1–13.6 |
 | 一致性（重建/删除） | 12.1–12.3 |
 | 鉴权与限流 | 13.1–13.6 |
@@ -483,3 +504,5 @@ Write-Output ""
    而搜索 `泛型` 仍然命中。
 8. **联想刷新**：默认 2s 自动刷新（`suggest.refresh_interval`），`POST /suggest/reload` 立即生效。
 9. **`/v1/indices/{name}` 的 `schema.fields` 里 `path` 字段 `indexed:false`**（只存原文，不参与检索）。
+10. **标签聚合口径（v1.0.6）**：`count` = 包含该值的存活文档数（不是词频），同 count 按值升序；
+    聚合字段必须 `keyword`；`auto_tags` 默认未进倒排，故 `source=scan`。本语料无 `auto_tags` 字段。

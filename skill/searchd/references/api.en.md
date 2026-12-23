@@ -21,14 +21,14 @@ When auth is enabled, send `Authorization: Bearer <token>` or `X-API-Token: <tok
 ### `GET /healthz` (no auth, **raw response**)
 
 ```json
-{"status":"ok","version":"v1.0.5","uptime_ms":12345,"indices":["blog"],"disk_writable":true}
+{"status":"ok","version":"v1.0.6","uptime_ms":12345,"indices":["blog"],"disk_writable":true}
 ```
 
 `status=error` + HTTP 503 signals an anomaly such as an unwritable disk; treat it as the service being unavailable.
 
 ### `GET /` (no auth)
 
-`{"code":0,"data":{"service":"searchd","version":"v1.0.5","docs":"/healthz"}}`
+`{"code":0,"data":{"service":"searchd","version":"v1.0.6","docs":"/healthz"}}`
 
 ### `GET /admin` (no auth, HTML)
 
@@ -38,8 +38,8 @@ Embedded Web admin console (resource usage / disk / indices / search debugging /
 
 ```json
 {"code":0,"data":{
-  "version":"v1.0.5 (commit ..., built ...)",
-  "version_short":"v1.0.5",
+  "version":"v1.0.6 (commit ..., built ...)",
+  "version_short":"v1.0.6",
   "uptime_ms":6873,
   "runtime":{"num_cpu":12,"gomaxprocs":12,"goroutines":7,"go_version":"go1.25.0",
              "num_gc":1,"last_gc_ms_ago":6864.5,"gc_percent":100,"memory_limit_mb":0},
@@ -67,7 +67,7 @@ Embedded Web admin console (resource usage / disk / indices / search debugging /
     "title":    {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content":  {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
     "author":   {"indexed":true,"stored":true,"weight":1.5,"analyzer":"keyword"},
-    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "subtitle": {"indexed":true,"stored":true,"weight":1.0,"analyzer":"zh","multi_value":false},
     "raw_path": {"indexed":false,"stored":true}
   },
@@ -254,6 +254,102 @@ Equivalent to an online rebuild (read stored original text → re-analyze → ex
 
 ---
 
+## 3.5 Tag aggregation / facet / grouped statistics (v1.0.6)
+
+> Use cases: category pages, tag clouds, a "popular tags" sidebar, and grouped statistics per category.
+> **The aggregation is computed server-side**; do not walk documents or scan your own database to aggregate on the business side.
+
+### `GET /v1/indices/{name}/tags/top` whole-index Top-N tags
+
+| Parameter | Required | Default | Notes |
+|---|---|---|---|
+| `field` | no | `auto_tags` (config `auto_tags.field`) | Aggregation field; must be `keyword` |
+| `size` | no | 20 | Number of entries, 1..200 (out of range → 400) |
+| `min_count` | no | 1 | Only return tags whose document count ≥ this value |
+| `sort` | no | `count` | `count` (document count descending) / `term` (tag lexicographic order) |
+
+```bash
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/tags/top?size=20"
+# To aggregate business tags instead of auto tags: &field=tags
+```
+
+```json
+{"code":0,"data":{
+  "field":"auto_tags","size":20,"order_by":"count",
+  "docs":430,"total_terms":57,
+  "items":[{"term":"go","count":55,"ratio":0.1279},
+           {"term":"缓存","count":31,"ratio":0.0721}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":8.1
+}}
+```
+
+**Ranking metric (fixed; do not recompute it on the client)**:
+
+- `count` = **number of live documents containing that value** (document frequency), not term frequency/occurrences;
+  a repeated value inside one document counts once.
+- `count` descending by default; equal `count` values are ordered by `term` ascending (results are reproducible).
+- `ratio = count / docs`; `docs` = number of live documents participating in the aggregation.
+- `total_terms` = candidate total after the `min_count` filter (**not affected by the `size` truncation**).
+- `source=index`: fast inverted-index path (exact and fast); `source=scan`: whole-index raw-text scan (O(N)).
+  `auto_tags` is `index:false` by default, so the default is `scan`; for large corpora prefer `auto_tags.index: true` or your own `keyword` tag field.
+- `partial=true`: truncated by `facets.max_scan_docs`, so the counts are incomplete.
+- An empty index returns `docs=0`, `items=[]`; that is not an error.
+
+### `GET /v1/indices/{name}/facets` generic facet / grouped statistics
+
+```bash
+# Whole-index facets
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags,category&size=10"
+# Grouped statistics (top tags per category)
+curl.exe -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags&group_by=category&group_size=20"
+```
+
+| Parameter | Required | Default | Notes |
+|---|---|---|---|
+| `fields` | yes | — | Comma-separated, at most 8; must be `keyword` fields |
+| `size` | no | 10 | Entries per field/per group, 1..200 |
+| `min_count` | no | 1 | Minimum document count for a facet value |
+| `group_by` | no | — | Grouping field (`keyword` + `stored:true`); omit it for whole-index facets |
+| `group_size` | no | 20 | Max number of groups returned, 1..200 |
+
+Whole-index facet response:
+
+```json
+{"code":0,"data":{
+  "fields":["tags","category"],"docs":430,"size":10,
+  "facets":{
+    "tags":[{"value":"Go","count":55,"ratio":0.1279}],
+    "category":[{"value":"tech","count":210,"ratio":0.4884}]
+  },
+  "source":"index","partial":false,"cache_hit":false,"took_ms":2.2
+}}
+```
+
+Grouped statistics response (with `group_by` there is no `facets`, only `groups`):
+
+```json
+{"code":0,"data":{
+  "fields":["tags"],"docs":430,"size":10,"group_by":"category","group_size":20,
+  "total_groups":6,
+  "groups":[{"value":"tech","count":210,
+             "facets":{"tags":[{"value":"Go","count":42,"ratio":0.2}]}}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":12.4
+}}
+```
+
+- Groups are sorted by `count` descending, ties by group value ascending; `total_groups` is the number of groups
+  (**not affected by the `group_size` truncation**).
+- **The denominator of a group's `ratio` is that group's document count** (`groups[].count`), not the whole-index `docs`.
+- Multi-value fields: a document counts once per distinct value; if the grouping field is multi-value, the document joins several groups.
+- `group_by` needs the raw text to compute co-occurrence, so it **always uses `source=scan`**; the field must be `stored:true`.
+- Cache: repeated requests within `facets.cache_seconds` (default 30) reuse the result; any write or rebuild invalidates it immediately.
+- Field rules: must be `keyword`; with no `group_by` the field must be `stored:true` or already in the inverted index;
+  with `group_by`, every participating field plus the grouping field must be `stored:true`.
+
+Common 400s: field does not exist, not `keyword`, `stored=false`, `size`/`group_size` out of range, invalid `sort`, missing `fields`.
+
+---
+
 ## 4. Search
 
 ### `GET /v1/indices/{name}/search`
@@ -333,7 +429,7 @@ Rebuilds the autocomplete index immediately (bypassing the `refresh_interval` th
 | code | HTTP | Scenario | Client action |
 |---|---|---|---|
 | 0 | 200 | Success | — |
-| 400 | 400 | Invalid parameter: empty q, oversized q, unknown field, deep pagination over the limit, invalid JSON, invalid analyzer, array passed for a single-value field | Fix the request; do not retry |
+| 400 | 400 | Invalid parameter: empty q, oversized q, unknown field, deep pagination over the limit, invalid JSON, invalid analyzer, array passed for a single-value field, non-keyword aggregation field, `size`/`group_size` out of range | Fix the request; do not retry |
 | 401 | 401 | Token missing/wrong | Check the auth configuration |
 | 404 | 404 | Index/doc/route not found | Check the key and index name |
 | 409 | 409 | Index already exists | Reuse it or pick a new name |

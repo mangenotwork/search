@@ -1,4 +1,4 @@
-# 倒排搜索服务 — 设计文档 v1.0
+# 倒排搜索服务 — 设计文档 v1.0（v1.0.6 增补标签聚合）
 
 > 🌐 **中文** | [English](DESIGN.en.md)
 
@@ -25,7 +25,7 @@
 | Windows/Linux 构建 | NFR-8 | 不用 `unix` 包、不用 mmap、路径用 `filepath` |
 | 无外部依赖 | NFR-9 | 单二进制；Go 依赖 ≤ 5 个直接依赖 |
 
-**核心取舍**：放弃「通用搜索引擎」的复杂特性（分布式、聚合、近实时索引器、复杂 DSL），换取「单机 1M 文档、部署即用、毫秒级」。
+**核心取舍**：放弃「通用搜索引擎」的复杂特性（分布式、SQL 式复杂聚合、近实时索引器、复杂 DSL），换取「单机 1M 文档、部署即用、毫秒级」。v1.0.6 只补了与分类/标签场景直接相关的 keyword 字段聚合（TopN / facet / 分组统计），不做通用聚合引擎。
 
 ---
 
@@ -807,6 +807,48 @@ block(64 entries): maxDF（块内最大 df，用于剪枝）
 - `fields` 来自 term 的 `fieldMask`，与搜索侧字段配置一致（有索引的字段 ≤64）。
 - 查询期可选地用 trie 做「词项存在性」判定（FR-4.13）：不存在的词直接跳过，省掉无谓扫盘；该判定是内部优化，不改变结果。
 
+### 8.8 聚合：标签 TopN / facet / 分组统计（v1.0.6 增补）
+
+**目标**：分类页、标签云、侧边栏热门标签、按分类分组统计。此前这类需求只能由站点自己遍历文档汇总，
+v1.0.6 起由 searchd 返回，统计口径固定在服务端。
+
+**统计口径**：
+
+- `count` = **包含该值的存活文档数**（文档频率），不是词频/出现次数；同一文档内重复值只算 1 次；
+- 排序 `count` 降序，`count` 相同按值字典序升序（可复现、可翻页）；
+- `ratio = count / docs`；分组时组内 `ratio` 的分母是该组文档数；
+- `total_terms` / `total_groups` 返回过滤后的候选总数，与 `size` / `group_size` 截断无关。
+
+**两条统计路径**：
+
+| 路径 | 触发 | 实现 | 复杂度 | 响应标记 |
+|---|---|---|---|---|
+| 倒排快路径 | 字段 `indexed:true`、`analyzer:keyword`，且无 `group_by` | 遍历 term 字典 → 取 `(term, field)` 倒排 → 逐条检查段级 live 位并计数 | O(term 字典规模 + Σdf)，不解压原文 | `source=index` |
+| 全库扫描 | 字段仅 stored（如默认的 `auto_tags`），或需要 `group_by` 共现 | 逐篇读 stored 原文，按字段值去重计数；`facets.max_scan_docs` 可截断 | O(N)（需解压 docstore） | `source=scan`；截断时 `partial=true` |
+
+- 倒排快路径**不能用 term 字典里的 `DF` 直接求和**：`DF` 含已删文档，必须用 live 位过滤；
+- 分组统计依赖「同一篇文档内不同字段值的共现」，因此总是走扫描路径；分组字段应是低基数字段
+  （如 `category`），不要用 `tags` 这类高基数多值字段；
+- 多值字段：一篇文档按每个不同值各计 1 次；分组字段若多值，文档会进入多个分组。
+
+**为什么不在段格式里加 facet 汇总**：会引入格式版本与全量重建成本。term 字典已提供候选值与倒排，
+按 live 位过滤即可精确计数；未进倒排的字段本就只有原文，扫描是唯一选择。
+
+**缓存与失效**：
+
+- 每个索引维护「写入代数」`aggGen`：任何 upsert / delete / rebuild 都自增；
+- 聚合结果按 `(字段集合, group_by)` 缓存，条目命中条件 = 代数相同且未过 `facets.cache_seconds`
+  （默认 30 秒）；被 `max_scan_docs` 截断的结果不缓存；
+- 缓存只缓存「完整计数」，`size` / `min_count` / `sort` 在响应层再排序截断，不同请求参数可复用。
+
+**字段约束**：
+
+- 聚合字段必须 `analyzer:"keyword"`：`zh` 会把标签/分类切成词，聚合出来的不是业务值；
+- 无 `group_by` 时字段需 `stored:true` 或已进倒排；有 `group_by` 时所有参与字段与分组字段都必须 `stored:true`。
+
+**明确不做**（保持轻量定位）：SQL 式任意聚合、JOIN、数值范围 facet、向量/KNN、
+带 `q` 过滤的 filtered facet（留待 v1.1 评估）。
+
 ---
 
 ## 9. 位置与高亮
@@ -890,7 +932,7 @@ block(64 entries): maxDF（块内最大 df，用于剪枝）
     "title":   {"indexed":true,"stored":true,"weight":3.0,"analyzer":"zh","positions":true},
     "author":  {"indexed":true,"stored":true,"weight":1.5,"analyzer":"keyword","positions":false},
     "content": {"indexed":true,"stored":true,"weight":1.0,"analyzer":"zh","positions":true},
-    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","positions":true,
+    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","positions":false,
                 "multi_value":true,"position_gap":100}
   },
   "settings": {"k1":1.2,"b":0.75,"order_weight":0.0,"time_weight":0.0,
@@ -1023,6 +1065,65 @@ block(64 entries): maxDF（块内最大 df，用于剪枝）
 
 `POST /v1/indices/{name}/suggest/reload` → `{"rebuilt":true,"terms":1023456,"pinyin_entries":1834210,"took_ms":1420,"mode":"trie","pinyin_available":true}`
 
+#### 标签聚合（v1.0.6）
+
+`GET /v1/indices/{name}/tags/top?field=auto_tags&size=20&min_count=1&sort=count`
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `field` | `auto_tags` | 聚合字段，必须 `analyzer:keyword` |
+| `size` | 20 | 1..200（越界 400） |
+| `min_count` | 1 | 只返回文档数 ≥ 该值的标签 |
+| `sort` | `count` | `count`（文档数降序）/ `term`（字典序） |
+
+```json
+{"code":0,"data":{
+  "field":"auto_tags","size":20,"order_by":"count",
+  "docs":430,"total_terms":57,
+  "items":[{"term":"go","count":55,"ratio":0.1279},
+           {"term":"缓存","count":31,"ratio":0.0721}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":8.1
+}}
+```
+
+`GET /v1/indices/{name}/facets?fields=tags,category&size=10&min_count=1&group_by=&group_size=20`
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `fields` | 必填 | 逗号分隔，最多 8 个；必须 keyword |
+| `size` | 10 | 每个字段/每组条数，1..200 |
+| `min_count` | 1 | facet 值最小文档数 |
+| `group_by` | — | 分组字段（keyword + stored）；空=全库 facet |
+| `group_size` | 20 | 分组数上限，1..200 |
+
+无 `group_by`：
+
+```json
+{"code":0,"data":{
+  "fields":["tags","category"],"docs":430,"size":10,
+  "facets":{"tags":[{"value":"Go","count":55,"ratio":0.1279}],
+            "category":[{"value":"tech","count":210,"ratio":0.4884}]},
+  "source":"index","partial":false,"cache_hit":false,"took_ms":2.2
+}}
+```
+
+有 `group_by`（不返回 `facets`，只返回 `groups`）：
+
+```json
+{"code":0,"data":{
+  "fields":["tags"],"docs":430,"size":10,"group_by":"category","group_size":20,
+  "total_groups":6,
+  "groups":[{"value":"tech","count":210,
+             "facets":{"tags":[{"value":"Go","count":42,"ratio":0.2}]}}],
+  "source":"scan","partial":false,"cache_hit":false,"took_ms":12.4
+}}
+```
+
+- `count` 是包含该值的存活文档数（文档频率），默认降序；`ratio = count/docs`；
+  分组时组内 `ratio` 的分母是组文档数。
+- `source=index` 为倒排快路径；`source=scan` 为全库扫描（未进倒排或 `group_by`）。
+- `partial=true` 表示被 `facets.max_scan_docs` 截断，计数不完整。
+
 #### 运维
 
 `GET /healthz` → `{"status":"ok","indices":["news"],"disk_writable":true}`
@@ -1101,6 +1202,9 @@ data:
 search:
   concurrency: 16
   candidate_pool: 2000
+facets:                      # v1.0.6：标签聚合 / facet
+  cache_seconds: 30          # 聚合结果 TTL；0=不缓存；写入/重建即失效
+  max_scan_docs: 0           # >0 时限制全库扫描文档数；截断时 partial=true
 suggest:
   enabled: true
   refresh_interval: 5s      # 0 = 每次写入同步重建（慢，但即时）
@@ -1310,7 +1414,7 @@ analyzer:
 | 20 | WAND / BlockMaxWAND | ImpactsDISI + WAND | **两阶段：精确 total + block-max WAND** | ✅ 本次补齐 | §8.2 |
 | 21 | 多值字段 | 支持，positionIncrementGap 分隔 | **valueIdx + position_gap，高亮按值** | ✅ 本次补齐 | §4.3、§5.4、§9.4 |
 | 22 | payloads | 支持 | 不支持 | ❌ 不实现 | §19.5 |
-| 23 | BKD 数值索引 / 向量 / 聚合 | points、KNN、facets | 不做（只做文本倒排） | ❌ 范围外 | §19.5 |
+| 23 | BKD 数值索引 / 向量 / SQL 式聚合 | points、KNN、通用 facets | 不做（只做文本倒排；v1.0.6 仅支持 keyword 字段的标签 facet） | ❌ 范围外 | §19.5、§8.8 |
 | 24 | 索引排序 / 复合文件 / 多级跳表 | 可选 | v1.1 | ⏳ 延后 | §8.6 |
 
 > 判定说明：✅ 已实现/对齐；⚖️ 有意优化（偏离但更适配本场景）；⏳ 明确延后；❌ 明确不做。
@@ -1341,7 +1445,7 @@ analyzer:
 |---|---|
 | payloads（词项附加数据） | 无业务需求 |
 | BKD / points（数值范围查询） | 只做文本倒排 |
-| 向量 / KNN / 聚合 facets | 范围外（定位是轻量全文检索） |
+| 向量 / KNN / SQL 式任意聚合 | 范围外（定位是轻量全文检索）；v1.0.6 只做 keyword 字段的标签 facet |
 | 复合文件（CFS）、索引排序 | 单机部署无收益 |
 | 通用查询 DSL / 评分插件生态 | 不做通用搜索引擎 |
 

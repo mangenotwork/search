@@ -53,6 +53,7 @@
 
 需要"精确筛选 + 模糊搜"时，把同一语义分两个字段：枚举字段用 `keyword` 做过滤，
 正文用 `zh` 承载自然语言（命令里写 `+category:技术` 做过滤、`q=技术` 做全文搜）。
+`keyword` 同时是 v1.0.6 标签聚合的前提：只有 keyword 字段能做 `/tags/top`、`/facets`。
 
 ## 3. 推荐 schema（内容站/博客）
 
@@ -64,7 +65,7 @@
     "title":      {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content":    {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
     "summary":    {"indexed":true,"stored":true,"positions":true,"weight":1.5,"analyzer":"zh"},
-    "tags":       {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":       {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "category":   {"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "author":     {"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "slug":       {"indexed":true,"stored":true,"weight":0.5,"analyzer":"keyword"},
@@ -84,11 +85,14 @@
   或自己先转纯文本再写 `content`（HTML 标签进倒排会占体积并干扰高亮）。
 - **不要再手写标签字段**：v1.0.4 起写入时自动生成 `auto_tags`（默认开启）。
   你自己声明的 `tags` 是业务标签（用户填的），`auto_tags` 是机器提取的关键词，两者可以并存、用途不同。
+- **标签/分类字段用 `keyword`**：v1.0.6 的 `/tags/top`、`/facets` 只接受 keyword 字段；
+  用 `zh` 存标签会被切分成词，聚合出来的是词而不是业务标签。想让标签也能全文模糊搜时，
+  额外加一个 `tags_text`（`analyzer: zh`）承载展示/搜索，用 `tags`（keyword）做筛选与聚合。
 
 ## 4. 多值字段
 
 ```json
-"tags": {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true}
+"tags": {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true}
 ```
 
 写入：`"tags": ["Go", "泛型", "并发"]`

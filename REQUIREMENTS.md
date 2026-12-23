@@ -29,7 +29,7 @@
 | Go 库嵌入 | 只对外 HTTP，不做可 import 的 SDK 内核 |
 | 旧磁盘格式兼容 | 直接重建，不做迁移 |
 | 向量/语义/图片搜索 | 纯文本倒排 |
-| 聚合分析/SQL | 只做检索 + 排序 + 命中位置 |
+| SQL 式聚合/分析 | 只做检索 + 排序 + 命中位置；v1.0.6 增补 keyword 字段的标签 TopN/facet/分组统计（§5.9） |
 | 多租户账号体系 | 可选静态 token 鉴权（P2） |
 | 高可用/主备 | 单节点；靠 WAL + 备份降低风险 |
 
@@ -259,6 +259,18 @@ curl 'http://127.0.0.1:18888/v1/indices/news/docs/10086/terms?terms=福彩,双�
 | FR-8.3 | 简单限流 | 每 IP/全局 QPS 上限；超限 429 | P2 |
 | FR-8.4 | 只读模式 | 写接口 403，查询正常 | P2 |
 
+### 5.9 FR-9 标签聚合（v1.0.6 增补）
+
+| 编号 | 需求 | 验收标准 | 优先级 |
+|---|---|---|---|
+| FR-9.1 | 全库标签 TopN | `GET /tags/top` 返回 `items[].{term,count,ratio}`；默认 `field=auto_tags`、`size=20`、`sort=count`；`size` 1..200 | P1 |
+| FR-9.2 | 通用 facet | `GET /facets?fields=a,b` 每字段返回 `[{value,count,ratio}]`；`fields` 最多 8 个 | P1 |
+| FR-9.3 | 分组统计 | `group_by` 存在时返回 `groups[].{value,count,facets}` 与 `total_groups`；组内 ratio 分母为组文档数 | P1 |
+| FR-9.4 | 统计口径 | `count` = 包含该值的存活文档数（非词频）；count 降序、同 count 值升序；已删文档不计；同文档重复值只计 1 次 | P0 |
+| FR-9.5 | 字段约束 | 聚合字段必须 `analyzer:keyword`；无分组时 `stored:true` 或已进倒排；分组时参与字段与分组字段均 `stored:true`；违反返回 400 | P0 |
+| FR-9.6 | 两条路径 | 已进倒排且无分组 → 倒排快路径（`source=index`）；否则全库扫描（`source=scan`）；可配 `facets.max_scan_docs`，截断标 `partial=true` | P1 |
+| FR-9.7 | 缓存与失效 | 默认 TTL 30 秒（`facets.cache_seconds`）；任何写入/重建立即使缓存失效；截断结果不缓存 | P1 |
+
 ---
 
 ## 6. 非功能需求（NFR）
@@ -308,6 +320,8 @@ curl 'http://127.0.0.1:18888/v1/indices/news/docs/10086/terms?terms=福彩,双�
 | GET | `/v1/indices/{name}/search` | 搜索 | P0 |
 | GET | `/v1/indices/{name}/suggest` | 联想（词项前缀 / 全拼 / 首字母） | P0 |
 | POST | `/v1/indices/{name}/suggest/reload` | 立即重建前缀树（运维/写完立刻要联想） | P2 |
+| GET | `/v1/indices/{name}/tags/top` | 全库标签 TopN（v1.0.6） | P1 |
+| GET | `/v1/indices/{name}/facets` | facet / 分组统计（v1.0.6） | P1 |
 | GET | `/v1/indices/{name}/stats` | 统计 | P0 |
 | POST | `/v1/indices/{name}/rebuild` | 重建 | P1 |
 | GET | `/healthz` | 健康检查 | P0 |
@@ -353,6 +367,16 @@ curl 'http://127.0.0.1:18888/v1/indices/news/docs/10086/terms?terms=福彩,双�
 - 「增删改后的查询结果」== 「从 docstore 全量重建后的查询结果」，逐 key + 逐分数（float 容差 1e-6）比对。
 - 排序 golden 快照：固定语料 + 固定参数，CI 比对 top-100 顺序。
 
+### 8.4 v1.0.6 增补验收（标签聚合）
+
+1. 5 篇语料（2 篇同分类 + 多值标签）：`/tags/top?field=tags` 的 count 与人工计数一致，且按 count 降序。
+2. 同一字段分别走倒排（`indexed:true`）与扫描（`indexed:false` 副本）时，聚合结果逐值一致。
+3. 删除一篇后：`docs` 减 1、只出现在该篇的标签消失。
+4. `group_by=category`：分组文档数、组内标签计数与人工计数一致；组内 ratio 分母为组文档数。
+5. 首次聚合后再次请求 `cache_hit=true`；写入一篇后再次请求 `cache_hit=false` 且计数更新。
+6. 非 keyword 字段、`stored:false`（且未进倒排）、`size>200`、`group_size>200`、`sort` 非法 → 400。
+7. `max_scan_docs=2` 时 `partial=true`、`docs=2`。
+
 ---
 
 ## 9. 版本规划
@@ -362,6 +386,7 @@ curl 'http://127.0.0.1:18888/v1/indices/news/docs/10086/terms?terms=福彩,双�
 | v0.2.0 | 索引管理 + 写入 + 搜索 + 字段加权排序 + 位置 + 高亮 + **前缀联想 + 拼音/首字母联想**（可用版） | M0–M5（含 M3B） |
 | v0.2.1 | 合并/删除/重建/统计/优雅退出（稳态版） | M6、M8 |
 | v1.0.0 | 1M 压测达标 + 崩溃恢复 + 文档 + Docker（发布版） | M7–M8 |
+| v1.0.6 | 标签聚合：全库 TopN / facet / 分组统计（分类页、标签云） | M9（§5.9） |
 | v1.1+ | 前缀查询、鉴权、限流、管理界面、分布式预留 | P2 |
 
 ---

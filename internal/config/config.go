@@ -38,6 +38,7 @@ type Config struct {
 	Data     DataConfig     `yaml:"data"`
 	Search   SearchConfig   `yaml:"search"`
 	Suggest  SuggestConfig  `yaml:"suggest"`
+	Facets   FacetConfig    `yaml:"facets"`
 	Log      LogConfig      `yaml:"log"`
 	Analyzer AnalyzerConfig `yaml:"analyzer"`
 	AutoTags AutoTagsConfig `yaml:"auto_tags"`
@@ -150,6 +151,16 @@ type SuggestConfig struct {
 	PinyinKeyMaxBytes int      `yaml:"pinyin_key_max_bytes"`
 }
 
+// FacetConfig 控制聚合（facet / 标签 TopN / 分组统计）行为。
+type FacetConfig struct {
+	// CacheSeconds 是聚合结果的缓存时间；0 表示不缓存（每次请求都重新统计）。
+	// 任何写入或重建都会立即使缓存失效，因此这里的值只影响重复请求的复用。
+	CacheSeconds int `yaml:"cache_seconds"`
+	// MaxScanDocs >0 时限制单次全库扫描的文档数（防御超大索引的长时间扫描）；
+	// 截断时响应会带 partial=true 且计数不完整。0 表示不限制。
+	MaxScanDocs int `yaml:"max_scan_docs"`
+}
+
 type LogConfig struct {
 	Level       string `yaml:"level"`
 	SlowQueryMS int    `yaml:"slow_query_ms"` // 超过该耗时记录慢查询
@@ -200,6 +211,10 @@ func Default() *Config {
 			Pinyin:            true,
 			PinyinMaxVariants: 4,
 			PinyinKeyMaxBytes: 64,
+		},
+		Facets: FacetConfig{
+			CacheSeconds: 30,
+			MaxScanDocs:  0,
 		},
 		Log: LogConfig{
 			Level:       "info",
@@ -358,6 +373,13 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.RateLimitQPS > 0 && c.Server.RateBurst < c.Server.RateLimitQPS {
 		c.Server.RateBurst = c.Server.RateLimitQPS
+	}
+
+	if c.Facets.CacheSeconds < 0 {
+		return fmt.Errorf("facets.cache_seconds: 不能为负")
+	}
+	if c.Facets.MaxScanDocs < 0 {
+		return fmt.Errorf("facets.max_scan_docs: 不能为负")
 	}
 
 	if c.Suggest.Enabled {

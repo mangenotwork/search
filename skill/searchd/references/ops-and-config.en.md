@@ -18,7 +18,7 @@ Three manual paths:
 ./searchd -config config.yaml
 
 # Version (must match the version reported by /healthz)
-./searchd -version      # searchd v1.0.5 (commit xxxx, built ...)
+./searchd -version      # searchd v1.0.6 (commit xxxx, built ...)
 
 # Docker (the data directory is fixed at /opt/searchd/data, listening on 18888 in the container)
 docker build -t searchd .
@@ -72,6 +72,10 @@ auto_tags:                   # v1.0.4: extract tags automatically at write time 
 search:
   warmup_terms: 200          # preheat popular terms at startup to cut first-query latency after a cold start
   postings_cache_blocks: 4096 # postings block cache (0 disables)
+
+facets:                      # v1.0.6: result cache and scan cap for tag aggregation / facets
+  cache_seconds: 30          # aggregation result TTL; 0 = no cache. Any write/rebuild invalidates it immediately
+  max_scan_docs: 0           # >0 caps the documents scanned per full-index pass (truncation sets partial=true); 0 = unlimited
 
 suggest:
   enabled: true
@@ -177,6 +181,9 @@ searchd rebuild -config config.yaml -index blog
 - **One instance per data directory** (there is no cross-process lock).
 - **Deep pagination 10000**, `size ≤ 100`.
 - **Phrases are AND approximation**, adjacency is not verified.
-- **No aggregations / no vectors / no numeric range queries**: sorting and filtering are yours to implement (searchd only does inverted matching + fields).
+- **Aggregation has boundaries**: v1.0.6 supports whole-index Top-N tags / facets / grouped statistics over keyword fields;
+  there is no SQL-style arbitrary aggregation, no JOIN, no vectors, and no numeric range queries. When a field is not in the
+  inverted index, aggregation is a whole-index scan O(N); for large corpora give tag/category fields a keyword inverted index
+  (or set `auto_tags.index: true`).
 - **No `search_after` cursor**.
 - WAND-style advanced pruning is not implemented (it does not affect correctness, only peak performance in high-df scenarios).

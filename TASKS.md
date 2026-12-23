@@ -251,6 +251,26 @@
 
 ---
 
+## M9 标签聚合（v1.0.6 增量，已完成）
+
+| ID | 任务 | 依赖 | 估时 | 验收 | 状态 |
+|---|---|---|---|---|---|
+| T9.1 | `internal/facet`：TopN / 分组排序与截断（确定性 tie-break） | — | 0.3d | 排序口径单测（count 降序 + 值升序、min_count、byTerm） | [x] |
+| T9.2 | 引擎聚合：倒排快路径 + 全库扫描、快照、代数/TTL 缓存、写入即失效 | T9.1 | 1.0d | 两条路径结果一致；删除不计；重复值去重；缓存失效 | [x] |
+| T9.3 | HTTP：`GET /tags/top`、`GET /facets`（含分组与参数校验） | T9.2 | 0.5d | 参数/错误分支与响应形状测试 | [x] |
+| T9.4 | 配置：`facets.cache_seconds`、`facets.max_scan_docs` | T9.2 | 0.2d | 默认值/校验/环境变量覆盖 | [x] |
+| T9.5 | 自检：单测 + apicheck M 组 + smoke 19 项 | T9.3 | 0.4d | `go test ./...` 全绿；apicheck M 11/11；smoke 19/19 | [x] |
+| T9.6 | 文档与 skill（中英双语）：README/DESIGN/REQUIREMENTS/TASKS/INTEGRATION-GUIDE/CASES/TESTCASES/TODO + skill 全量 | T9.3 | 0.8d | 口径、参数、限制、排错在文档里一致 | [x] |
+| T9.7 | 版本统一到 v1.0.6（代码默认值 / Dockerfile / compose） | — | 0.1d | `/healthz` 返回 v1.0.6 | [x] |
+
+**M9 DoD**：`/tags/top?size=20` 一行返回全库 Top20 标签；`/facets` 支持多字段与 `group_by`；
+统计口径（count=存活文档数）在代码/测试/文档三处一致；既有接口无回归。
+
+> 2026-12-23 完成：新增 23 个测试（facet 包 5、引擎 9、HTTP 7、config 2 个子用例）；
+> apicheck 新增 M 组 11 例；smoke 16→19 项；双语文档全部同步。
+
+---
+
 ## 依赖关系（关键路径）
 
 ```

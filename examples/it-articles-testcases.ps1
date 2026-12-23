@@ -131,7 +131,8 @@ $schema = @'
     "title":    {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content":  {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
     "author":   {"indexed":true,"stored":true,"weight":1.5,"analyzer":"keyword"},
-    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
+    "tags_raw": {"indexed":false,"stored":true,"weight":1.0,"analyzer":"keyword","multi_value":true},
     "subtitle": {"indexed":true,"stored":true,"weight":1.0,"analyzer":"zh","multi_value":false}
   }
 }
@@ -234,14 +235,22 @@ Check "reload 后新词可联想"        'zreloadtest'       (Suggest $Demo "zre
 
 # ---------- 10. 多值字段 ----------
 Write-Host "`n== 10. 多值字段 =="
-Raw "PUT" "/v1/indices/$Demo/docs/mv1" '{"fields":{"title":"多值字段验证","tags":["Go语言","泛型编程","并发模型"]}}' | Out-Null
+Raw "PUT" "/v1/indices/$Demo/docs/mv1" '{"fields":{"title":"多值字段验证","tags":["Go语言","泛型编程","并发模型"],"tags_raw":["Go语言","泛型编程","并发模型"]}}' | Out-Null
 Check "多值每个值入索引 Go语言"     '"key":"mv1"'       (Search $Demo "tags:Go语言")
-Check "多值每个值入索引 泛型"       '"key":"mv1"'       (Search $Demo "泛型" @{ fields = "tags" })
+Check "多值每个值入索引 泛型"       '"key":"mv1"'       (Search $Demo "泛型编程" @{ fields = "tags" })
 Check "多值高亮返回数组"           'tags'             (Search $Demo "泛型编程" @{ fields = "tags"; highlight = "true"; hl_fields = "tags" })
-Check "value_index=1"              '"value_index":1'  (DocTerms $Demo "mv1" "泛" "tags")
-Raw "PUT" "/v1/indices/$Demo/docs/mv2" '{"fields":{"title":"跨值位置","tags":["并发调度","模型"]}}' | Out-Null
+Check "value_index=1"              '"value_index":1'  (DocTerms $Demo "mv1" "泛型编程" "tags")
+Raw "PUT" "/v1/indices/$Demo/docs/mv2" '{"fields":{"title":"跨值位置","tags":["并发调度","模型"],"tags_raw":["并发调度","模型"]}}' | Out-Null
 Check "不同值各自命中"             '"positions"'       (DocTerms $Demo "mv2" "并发,模型" "tags")
 Check "单值字段拒绝数组 → 400"     '不允许多值'        (Raw "PUT" "/v1/indices/$Demo/docs/sv1" '{"fields":{"subtitle":["a","b"]}}')
+
+# ---------- 11.5 标签聚合（v1.0.6） ----------
+Write-Host "`n== 11.5 标签聚合 =="
+Check "标签 TopN（topic）"        '"order_by":"count"'  (Raw "GET" "/v1/indices/$Index/tags/top?field=topic&size=20")
+Check "扫描路径（未进倒排 keyword）" '"source":"scan"'    (Raw "GET" "/v1/indices/$Demo/facets?fields=tags_raw&size=5")
+Check "多字段 facet"             '"facets"'             (Raw "GET" "/v1/indices/$Index/facets?fields=topic,file_type&size=5")
+Check "分组统计（file_type）"     '"group_by":"file_type"' (Raw "GET" "/v1/indices/$Index/facets?fields=topic&group_by=file_type&group_size=5")
+Check "聚合 size 越界 → 400"     '"code":400'           (Raw "GET" "/v1/indices/$Index/facets?fields=topic&size=999")
 
 # ---------- 11. 错误与边界 ----------
 Write-Host "`n== 11. 错误与边界 =="

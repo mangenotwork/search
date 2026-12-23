@@ -3,7 +3,7 @@
 > 🌐 **中文** | [English](INTEGRATION-GUIDE.en.md)
 
 > 面向**开发人员**。读完这份文档，你可以独立完成：建索引 → 导入数据 → 实现搜索/高亮/联想 → 上线运维。
-> 文档对应版本：**v1.0.5**。服务地址示例统一用 `http://127.0.0.1:18888`。
+> 文档对应版本：**v1.0.6**。服务地址示例统一用 `http://127.0.0.1:18888`。
 >
 > 想给 AI 用的版本见 [skill/searchd/SKILL.md](../skill/searchd/SKILL.md)；
 > 两个真实落地案例（提示词、验证数据、截图）见 [CASES-ai-integration.md](CASES-ai-integration.md)；
@@ -63,9 +63,9 @@
 | 它**不是** | 意味着 |
 |---|---|
 | **不是数据库** | 只存检索所需（倒排 + stored 字段）；业务数据仍以你的库为准，`key` 是唯一外部标识 |
-| **不是 Elasticsearch** | 没有 DSL/aggregation/向量检索/数值范围查询；查询语法只有 `q=词 +必含 -排除 field:词 "短语"` |
+| **不是 Elasticsearch** | 没有通用 DSL / 数值 facet / 向量检索；查询语法只有 `q=词 +必含 -排除 field:词 "短语"`。v1.0.6 仅补了 **keyword 字段的标签聚合**（§4.7） |
 | **不是分布式** | 单机单实例，没有副本与分片；一个数据目录只能起一个进程 |
-| **不是实时数仓** | 不支持 JOIN、聚合统计、复杂分析；排序/过滤逻辑要你自己在业务层做 |
+| **不是实时数仓** | 不支持 JOIN、SQL 式任意聚合、复杂分析；v1.0.6 的标签 TopN / facet / 分组统计是唯一聚合能力，更多报表请在业务库做 |
 | **不支持深翻页** | 最多翻到第 10000 条（`page*size ≤ 10000`），更深要换游标方案 |
 | **短语不是精确相邻** | `"类型参数"` 是"两个词都要出现"的近似，不校验相邻位置 |
 | **没有结果缓存/游标** | 无 `search_after`、无查询结果缓存 |
@@ -79,7 +79,7 @@
 | 需要"输入即提示"的联想 | ✅ 内置词项 + 拼音 |
 | 单机、希望一条命令起服务 | ✅ 单二进制 |
 | 需要多副本、高可用、水平扩展 | ❌ 换 Elasticsearch/OpenSearch 或自建分片方案 |
-| 需要聚合报表、复杂过滤、向量检索 | ❌ 不在能力范围 |
+| 需要聚合报表、复杂过滤、向量检索 | ❌ 不在能力范围（标签/分类的 TopN 与分组统计除外，见 §4.7） |
 | 数据量 >100 万且持续增长 | ⚠️ 需评估分索引或换方案 |
 | 要"翻到第 10 万条结果" | ❌ 深翻页不支持 |
 
@@ -122,7 +122,7 @@ docker compose up -d
 
 ```bash
 curl http://127.0.0.1:18888/healthz
-# {"status":"ok","version":"v1.0.5","uptime_ms":1234,"indices":[],"disk_writable":true}
+# {"status":"ok","version":"v1.0.6","uptime_ms":1234,"indices":[],"disk_writable":true}
 ```
 
 > `/healthz` 是**裸响应**，没有 `code/msg/data` 信封。其它接口都是统一信封，别用同一个解析器。
@@ -137,7 +137,7 @@ curl -X PUT http://127.0.0.1:18888/v1/indices/blog \
   "fields": {
     "title":   {"indexed":true,"stored":true,"positions":true,"weight":3.0,"analyzer":"zh"},
     "content": {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
-    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":    {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "category":{"indexed":true,"stored":true,"weight":1.0,"analyzer":"keyword"},
     "cover":   {"indexed":false,"stored":true}
   }
@@ -272,7 +272,7 @@ curl -s -G "http://127.0.0.1:18888/v1/indices/blog/search" \
     "title":    {"indexed":true,"stored":true,"positions":true,"weight":2.5,"analyzer":"zh"},
     "content":  {"indexed":true,"stored":true,"positions":true,"weight":1.0,"analyzer":"zh"},
     "heading":  {"indexed":true,"stored":true,"weight":2.0,"analyzer":"zh"},
-    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"zh","multi_value":true},
+    "tags":     {"indexed":true,"stored":true,"weight":1.2,"analyzer":"keyword","multi_value":true},
     "version":  {"indexed":true,"stored":true,"weight":0.5,"analyzer":"keyword"},
     "path":     {"indexed":true,"stored":true,"weight":0.3,"analyzer":"keyword"}
   }
@@ -556,6 +556,59 @@ auto_tags:
 - 批量回填历史数据时，标签会在**写入时**就生成（用的是回填当时的语料统计）；
   全部回填完再跑一次 `tags/recompute` 让标签贴合最终语料。
 
+### 4.7 标签聚合与分类页（v1.0.6）
+
+分类页、标签云、侧边栏「热门标签」不需要你自己遍历文章汇总：searchd 直接返回统计结果。
+一个前提：**标签/分类字段必须用 `analyzer: "keyword"`**（`zh` 会把值切成词，聚合出来不是业务标签）。
+
+```bash
+# 全库前 20 个标签：默认取 auto_tags，count = 包含该标签的存活文档数
+curl -s "http://127.0.0.1:18888/v1/indices/blog/tags/top?size=20"
+# 想要你自己写的业务标签：&field=tags
+
+# 通用 facet（多字段）
+curl -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags,category&size=10"
+
+# 分组统计：每个分类下各有多少篇、组内 Top 标签
+curl -s "http://127.0.0.1:18888/v1/indices/blog/facets?fields=tags&group_by=category&group_size=20"
+```
+
+**排序统计口径（固定，客户端不需要再算）**：
+
+| 项 | 规则 |
+|---|---|
+| `count` | 包含该值的**存活文档数**（文档频率，不是词频/出现次数） |
+| 同文档重复值 | 只计 1 次；多值字段每个不同值各计 1 次 |
+| 排序 | `count` 降序；`count` 相同按值字典序升序 |
+| `ratio` | `count / docs`；分组时组内 `ratio` 的分母是该组文档数 |
+| `total_terms` / `total_groups` | 过滤后的候选总数，不受 `size` / `group_size` 截断影响 |
+| 已删文档 | 不计入（聚合基于存活文档） |
+
+**性能与路径**（响应里的 `source` 可观测）：
+
+- `source=index`：字段已进倒排且无 `group_by`，走倒排计数，快且精确；适合大语料。
+- `source=scan`：字段未进倒排（`auto_tags` 默认如此），或用了 `group_by`；全库扫描 O(N)。
+  大站建议给标签/分类字段建 keyword 倒排（或 `auto_tags.index: true` 后 `tags/recompute`）。
+- 结果有缓存（`facets.cache_seconds`，默认 30 秒），任何写入/重建都会立即使其失效。
+- `facets.max_scan_docs > 0` 可限制单次扫描量；截断时响应 `partial=true`，计数不完整，不要当精确值展示。
+
+后端示例（不要把这些细节暴露给浏览器）：
+
+```js
+// GET /api/home/facets → 标签云 + 分类
+app.get("/api/home/facets", async (_req, res) => {
+  const [top, cats] = await Promise.all([
+    searchClient.tagsTop({ field: "tags", size: 20 }),       // /tags/top
+    searchClient.facets({ fields: "tags", groupBy: "category", groupSize: 20, size: 10 }),
+  ]);
+  res.json({ tags: top.items, categories: cats.groups });    // items/groups 直接可渲染
+});
+```
+
+- 分类页有「分类 -> 文章列表」需求时：列表仍用 `/search?q=+category:tech` 取 key，聚合只负责导航数字与标签。
+- 聚合只支持 keyword 字段；字段不存在、非 keyword、`stored:false`（且未进倒排）、
+  `size>200`、`group_size>200`、`sort` 非法都会返回 **400**（见 skill `references/troubleshooting.md`）。
+
 ---
 
 ## 5. 实现搜索
@@ -813,6 +866,19 @@ exports.suggest = (prefix, size = 10) =>
 exports.stats = async () => {
   const data = await call(`/v1/indices/${INDEX}/stats`);
   return data.stats;                    // {docs, live_docs, mem_docs, segments, ...}
+};
+
+// v1.0.6 标签聚合：全库 TopN → GET /tags/top
+exports.tagsTop = ({ field = "auto_tags", size = 20, sort = "count", minCount = 1 } = {}) => {
+  const params = new URLSearchParams({ field, size: String(size), sort, min_count: String(minCount) });
+  return call(`/v1/indices/${INDEX}/tags/top?${params}`);
+};
+
+// v1.0.6 通用 facet / 分组统计 → GET /facets
+exports.facets = ({ fields, size = 10, groupBy, groupSize = 20, minCount = 1 }) => {
+  const params = new URLSearchParams({ fields, size: String(size), min_count: String(minCount) });
+  if (groupBy) { params.set("group_by", groupBy); params.set("group_size", String(groupSize)); }
+  return call(`/v1/indices/${INDEX}/facets?${params}`);
 };
 ```
 
@@ -1229,6 +1295,8 @@ server:
 | GET | `/v1/indices/{name}/docs/{key}/tags` | 实时自动标签（当前语料） | 需要 |
 | POST | `/v1/indices/{name}/tags/extract` | 任意文本抽标签 | 需要 |
 | POST | `/v1/indices/{name}/tags/recompute` | 重算落盘标签（=在线重建） | 需要 |
+| GET | `/v1/indices/{name}/tags/top` | 全库标签 TopN（v1.0.6） | 需要 |
+| GET | `/v1/indices/{name}/facets` | facet / 分组统计（v1.0.6） | 需要 |
 | PUT | `/v1/indices/{name}/docs/{key}` | 写入/覆盖（key 由客户端编码，支持含 `/`） | 需要 |
 | GET | `/v1/indices/{name}/docs/{key}` | 读 stored 字段（支持含 `/`） | 需要 |
 | DELETE | `/v1/indices/{name}/docs/{key}` | 删除（幂等，支持含 `/`） | 需要 |

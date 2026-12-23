@@ -53,6 +53,11 @@ it-server.*
 *.tmp
 *.bak
 
+# ===== 本地 Go 构建缓存（受限沙箱下落到工作区）=====
+/.gocache/
+/.gotmp/
+/.tmp/
+
 # ===== 覆盖率 / 性能剖面 =====
 cover
 cover.out

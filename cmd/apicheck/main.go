@@ -275,6 +275,7 @@ func main() {
 	registerMultiValue(c)
 	registerErrors(c)
 	registerConsistency(c)
+	registerFacets(c)
 
 	if *only != "" {
 		filtered := c.cases[:0]
